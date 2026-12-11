@@ -1,0 +1,916 @@
+// CEC Table 9G Canadian EMT Sizes (Internal Area & 40% Max Fill Area per CEC Table 8)
+const EMT_SIZES = [
+  { trade: '1/2"',   metric: '16 mm', totalAreaMm2: 196,  maxFill40Mm2: 78.4,   idMm: 15.8 },
+  { trade: '3/4"',   metric: '21 mm', totalAreaMm2: 343,  maxFill40Mm2: 137.2,  idMm: 20.9 },
+  { trade: '1"',     metric: '27 mm', totalAreaMm2: 556,  maxFill40Mm2: 222.4,  idMm: 26.6 },
+  { trade: '1-1/4"', metric: '35 mm', totalAreaMm2: 962,  maxFill40Mm2: 384.8,  idMm: 35.0 },
+  { trade: '1-1/2"', metric: '41 mm', totalAreaMm2: 1314, maxFill40Mm2: 525.6,  idMm: 40.9 },
+  { trade: '2"',     metric: '53 mm', totalAreaMm2: 2165, maxFill40Mm2: 866.0,  idMm: 52.5 },
+  { trade: '2-1/2"', metric: '63 mm', totalAreaMm2: 3777, maxFill40Mm2: 1510.8, idMm: 69.3 },
+  { trade: '3"',     metric: '78 mm', totalAreaMm2: 5698, maxFill40Mm2: 2279.2, idMm: 85.2 }
+];
+
+// CEC T90 Nylon Conductor Areas (Table 10A) & 90°C Base Ampacity (Table 2)
+const WIRE_SPECS = {
+  12: { awg: 12, areaMm2: 8.55,  baseAmps90C: 30, typicalBreaker: '20A', bondAwg: 12, bondAreaMm2: 8.55 },
+  10: { awg: 10, areaMm2: 13.61, baseAmps90C: 40, typicalBreaker: '30A', bondAwg: 10, bondAreaMm2: 13.61 }
+};
+
+// Standard Canadian 120/208V 3-Phase Panelboard Space Counts
+const PANEL_SPACES = [12, 18, 24, 30, 42, 60, 72, 84];
+
+// CEC Phase Color Sequence
+const PHASES = [
+  { id: 'A', name: 'Phase A', color: 'Red',   dot: 'bg-rose-500',  badge: 'bg-rose-500/20 text-rose-300 border-rose-500/40',  hex: '#f43f5e' },
+  { id: 'B', name: 'Phase B', color: 'Black', dot: 'bg-slate-600 border border-slate-400', badge: 'bg-slate-800 text-slate-200 border-slate-600', hex: '#334155' },
+  { id: 'C', name: 'Phase C', color: 'Blue',  dot: 'bg-sky-500',   badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40',    hex: '#0ea5e9' }
+];
+
+// Application State
+const state = {
+  sets: 3,
+  awg: 12,
+  mwbc: true,
+  selectedEmtTrade: null, // null = auto-select minimum passing EMT
+  activeView: 'planner',
+  circuits: {
+    c208_3p: 1,
+    c208_1p: 1,
+    c120: 4
+  }
+};
+
+function switchView(view) {
+  state.activeView = view;
+  const isPerm = view === 'permutations';
+  const tabPlanner = document.getElementById('tabBtnPlanner');
+  const tabPerm = document.getElementById('tabBtnPermutations');
+  tabPlanner.className = `px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+    !isPerm ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60'
+  }`;
+  tabPerm.className = `px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 ${
+    isPerm ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60'
+  }`;
+
+  document.getElementById('plannerMainWorkspace').classList.toggle('hidden', isPerm);
+  document.getElementById('conductorMapSection').classList.toggle('hidden', isPerm);
+  document.getElementById('panelScheduleSection').classList.toggle('hidden', isPerm);
+  syncUrlFromState();
+}
+
+function jumpToPermutations() {
+  if (state.activeView === 'permutations') {
+    switchView('planner');
+  }
+  const el = document.getElementById('permutationsSection');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function calculateBreakerSlots(c3p, c1p, c120, mwbc) {
+  let slots = (c3p * 3) + (c1p * 2);
+  if (c120 > 0) {
+    if (mwbc) {
+      const full = Math.floor(c120 / 3);
+      const rem = c120 % 3;
+      slots += (full * 3) + (rem === 2 ? 2 : rem === 1 ? 1 : 0);
+    } else {
+      slots += c120;
+    }
+  }
+  return slots;
+}
+
+function renderPermutations() {
+  const availHots = state.sets * 3;
+  const availNeutrals = state.sets;
+  const min3p = parseInt(document.getElementById('permFilterMin3P').value, 10) || 0;
+  const min120 = parseInt(document.getElementById('permFilterMin120').value, 10) || 0;
+  const packedMode = document.getElementById('permPackedMode').value;
+  const sortBy = document.getElementById('permSortBy').value;
+
+  const allValid = [];
+  const max3p = Math.floor(availHots / 3);
+  for (let c3p = 0; c3p <= max3p; c3p++) {
+    const remHotsAfter3p = availHots - (c3p * 3);
+    const max1p = Math.floor(remHotsAfter3p / 2);
+    for (let c1p = 0; c1p <= max1p; c1p++) {
+      const remHots = remHotsAfter3p - (c1p * 2);
+      const max120ByNeutrals = state.mwbc ? availNeutrals * 3 : availNeutrals;
+      const max120 = Math.min(remHots, max120ByNeutrals);
+      for (let c120 = 0; c120 <= max120; c120++) {
+        if (c3p === 0 && c1p === 0 && c120 === 0) continue;
+        const hotsUsed = (c3p * 3) + (c1p * 2) + c120;
+        const neutralsUsed = state.mwbc ? Math.ceil(c120 / 3) : c120;
+        const canAdd3p = (hotsUsed + 3) <= availHots;
+        const canAdd1p = (hotsUsed + 2) <= availHots;
+        const next120Neutrals = state.mwbc ? Math.ceil((c120 + 1) / 3) : (c120 + 1);
+        const canAdd120 = (hotsUsed + 1) <= availHots && next120Neutrals <= availNeutrals;
+        const isMaxPacked = !canAdd3p && !canAdd1p && !canAdd120;
+
+        allValid.push({
+          c3p,
+          c1p,
+          c120,
+          totalCircuits: c3p + c1p + c120,
+          hotsUsed,
+          neutralsUsed,
+          isMaxPacked,
+          slots: calculateBreakerSlots(c3p, c1p, c120, state.mwbc)
+        });
+      }
+    }
+  }
+
+  const maxPackedCount = allValid.filter(p => p.isMaxPacked).length;
+  document.getElementById('tabPermCountBadge').textContent = `${maxPackedCount}`;
+  document.getElementById('inlinePermCountBadge').textContent = `${maxPackedCount} Max Combos →`;
+
+  let filtered = allValid.filter(p => {
+    if (packedMode === 'max' && !p.isMaxPacked) return false;
+    if (p.c3p < min3p) return false;
+    if (p.c120 < min120) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (sortBy === 'most3p') return (b.c3p - a.c3p) || (b.c1p - a.c1p) || (b.c120 - a.c120);
+    if (sortBy === 'most120') return (b.c120 - a.c120) || (b.c3p - a.c3p) || (b.c1p - a.c1p);
+    if (sortBy === 'fewestSlots') return (a.slots - b.slots) || (b.totalCircuits - a.totalCircuits);
+    return ((b.hotsUsed + b.neutralsUsed) - (a.hotsUsed + a.neutralsUsed)) || (b.totalCircuits - a.totalCircuits);
+  });
+
+  document.getElementById('permSubtitle').textContent =
+    `Showing combinations for ${state.sets} set(s) (${availHots} Hots, ${availNeutrals} Neutrals) • MWBC ${state.mwbc ? 'ON' : 'OFF'}`;
+  document.getElementById('permTotalFoundBadge').textContent =
+    `${filtered.length} Shown (${maxPackedCount} Max-Packed / ${allValid.length} Total)`;
+
+  const tbody = document.getElementById('permutationsTableBody');
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" class="py-6 px-4 text-center text-slate-400">No combinations match the selected minimum circuit filters for ${state.sets} set(s).</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered.slice(0, 150).map(p => {
+    const isCurrent = p.c3p === state.circuits.c208_3p && p.c1p === state.circuits.c208_1p && p.c120 === state.circuits.c120;
+    const recPanel = PANEL_SPACES.find(sp => sp >= Math.max(1, p.slots)) || 84;
+    return `
+      <tr class="${isCurrent ? 'bg-amber-500/15' : 'hover:bg-slate-800/60'} transition">
+        <td class="py-2.5 px-3 font-bold text-amber-300">${p.c3p}× 3Ø</td>
+        <td class="py-2.5 px-3 font-bold text-purple-300">${p.c1p}× 208V</td>
+        <td class="py-2.5 px-3 font-bold text-sky-300">${p.c120}× 120V</td>
+        <td class="py-2.5 px-3 text-white font-semibold">
+          ${p.totalCircuits}
+          ${p.isMaxPacked ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">FULL</span>' : ''}
+        </td>
+        <td class="py-2.5 px-3 text-slate-300">${p.hotsUsed}/${availHots} H • ${p.neutralsUsed}/${availNeutrals} N</td>
+        <td class="py-2.5 px-3 text-slate-300">${p.slots} slots (${recPanel}-sp)</td>
+        <td class="py-2.5 px-3 text-right">
+          <button type="button" onclick="loadPermutation(${p.c3p}, ${p.c1p}, ${p.c120})"
+            class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+              isCurrent
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+            }">
+            ${isCurrent ? 'Active' : 'Load into Planner'}
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function onPermFilterChange() {
+  renderPermutations();
+  syncUrlFromState();
+}
+
+function loadPermutation(c3p, c1p, c120) {
+  hideWarning();
+  state.circuits = { c208_3p: c3p, c208_1p: c1p, c120: c120 };
+  if (state.activeView === 'permutations') {
+    switchView('planner');
+  }
+  updateAll();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+// Quick Preset Buttons for Sets (3, 4, 5, 6, 8, 10)
+const SET_PRESETS = [3, 4, 5, 6, 8, 10];
+
+function renderSetPresetButtons() {
+  const container = document.getElementById('setsPresetGrid');
+  container.innerHTML = SET_PRESETS.map(num => {
+    const active = state.sets === num;
+    return `
+      <button type="button" onclick="setSets(${num})"
+        class="py-1.5 px-1 rounded-lg border font-mono text-xs transition ${
+          active
+            ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold shadow-sm'
+            : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-600'
+        }">
+        ${num} Sets
+      </button>
+    `;
+  }).join('');
+}
+
+function setSets(n) {
+  state.sets = Math.max(1, Math.min(12, n));
+  state.selectedEmtTrade = null;
+  renderSetPresetButtons();
+  updateAll();
+}
+
+function adjustSets(delta) {
+  setSets(state.sets + delta);
+}
+
+function setAwg(awg) {
+  state.awg = awg;
+  state.selectedEmtTrade = null;
+  updateAll();
+}
+
+function toggleMwbc() {
+  state.mwbc = !state.mwbc;
+  updateAll();
+}
+
+function selectEmtTrade(trade) {
+  state.selectedEmtTrade = trade;
+  updateAll();
+}
+
+function adjustCircuit(type, delta) {
+  const nextVal = Math.max(0, state.circuits[type] + delta);
+  if (delta > 0) {
+    // Test if adding 1 more of this circuit fits within available hots & neutrals
+    const testCircuits = { ...state.circuits, [type]: nextVal };
+    const req = computeConductorDemand(testCircuits, state.mwbc);
+    const availHots = state.sets * 3;
+    const availNeutrals = state.sets;
+    if (req.hotsNeeded > availHots || req.neutralsNeeded > availNeutrals) {
+      showTemporaryWarning(
+        `Cannot add another ${type === 'c208_3p' ? '208V 3Ø' : type === 'c208_1p' ? '208V 1Ø' : '120V'} circuit`,
+        `Adding it requires ${req.hotsNeeded} hots & ${req.neutralsNeeded} neutrals, but ${state.sets} set(s) only provide ${availHots} hots & ${availNeutrals} neutrals. Increase Full Sets or enable MWBC.`
+      );
+      return;
+    }
+  }
+  hideWarning();
+  state.circuits[type] = nextVal;
+  updateAll();
+}
+
+function applyPreset(name) {
+  hideWarning();
+  if (name === 'clear') {
+    state.circuits = { c208_3p: 0, c208_1p: 0, c120: 0 };
+  } else if (name === 'woodshop') {
+    if (state.sets < 3) state.sets = 3;
+    state.mwbc = true;
+    state.circuits = { c208_3p: 1, c208_1p: 1, c120: 4 };
+  } else if (name === 'heavy3p') {
+    if (state.sets < 4) state.sets = 4;
+    state.mwbc = true;
+    state.circuits = { c208_3p: 2, c208_1p: 1, c120: 4 };
+  } else if (name === 'max120') {
+    state.mwbc = true;
+    state.circuits = { c208_3p: 0, c208_1p: 0, c120: state.sets * 3 };
+  }
+  state.selectedEmtTrade = null;
+  renderSetPresetButtons();
+  updateAll();
+}
+
+function showTemporaryWarning(title, detail) {
+  const box = document.getElementById('capacityWarningBanner');
+  document.getElementById('capacityWarningTitle').textContent = title;
+  document.getElementById('capacityWarningDetail').textContent = detail;
+  box.classList.remove('hidden');
+}
+
+function hideWarning() {
+  document.getElementById('capacityWarningBanner').classList.add('hidden');
+}
+
+function computeConductorDemand(circuits, mwbc) {
+  const hotsNeeded = (circuits.c208_3p * 3) + (circuits.c208_1p * 2) + (circuits.c120 * 1);
+  const neutralsNeeded = mwbc ? Math.ceil(circuits.c120 / 3) : circuits.c120;
+  return { hotsNeeded, neutralsNeeded };
+}
+
+// CEC Table 5C Ampacity Correction Factors for >3 Current-Carrying Conductors in a Raceway
+function getCecDeratingFactor(cccCount) {
+  if (cccCount <= 3) return { pct: 100, label: '1–3 CCCs = 100% (No derating)' };
+  if (cccCount <= 6) return { pct: 80,  label: '4–6 CCCs in raceway = 80% of 90°C rating' };
+  if (cccCount <= 24) return { pct: 70, label: '7–24 CCCs in raceway = 70% of 90°C rating' };
+  if (cccCount <= 42) return { pct: 60, label: '25–42 CCCs in raceway = 60% of 90°C rating' };
+  return { pct: 50, label: '43+ CCCs in raceway = 50% of 90°C rating' };
+}
+
+function updateAll() {
+  const totalSets = state.sets;
+  const availHots = totalSets * 3;
+  const availNeutrals = totalSets;
+  const totalWiresInPipe = availHots + availNeutrals + 1; // +1 shared green bonding conductor
+  const spec = WIRE_SPECS[state.awg];
+
+  // Update left control states
+  document.getElementById('setsCountDisplay').textContent = `${totalSets} Set${totalSets === 1 ? '' : 's'}`;
+  document.getElementById('totalWiresBadge').textContent = `${totalWiresInPipe} Wires Total`;
+  renderSetPresetButtons();
+
+  const btn12 = document.getElementById('btnAwg12');
+  const btn10 = document.getElementById('btnAwg10');
+  btn12.className = `p-3 rounded-xl border text-left transition ${
+    state.awg === 12
+      ? 'bg-amber-500/15 border-amber-400 text-white'
+      : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+  }`;
+  btn10.className = `p-3 rounded-xl border text-left transition ${
+    state.awg === 10
+      ? 'bg-amber-500/15 border-amber-400 text-white'
+      : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+  }`;
+
+  const mwbcBtn = document.getElementById('mwbcToggleBtn');
+  mwbcBtn.textContent = state.mwbc ? 'MWBC: ON' : 'MWBC: OFF';
+  mwbcBtn.className = state.mwbc
+    ? 'px-3.5 py-2 rounded-xl font-mono text-xs font-bold border transition shrink-0 bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+    : 'px-3.5 py-2 rounded-xl font-mono text-xs font-bold border transition shrink-0 bg-slate-800 text-slate-300 border-slate-700';
+
+  document.getElementById('mwbcDescription').textContent = state.mwbc
+    ? 'Enabled: 3× 120V circuits (A+B+C) share 1 Neutral via 3-pole common-trip breaker'
+    : 'Disabled: Each 120V circuit requires its own dedicated Hot + dedicated Neutral';
+  document.getElementById('c120Sublabel').textContent = state.mwbc
+    ? 'Bench outlets, miter saw, lights • 1 Hot + 1/3 Shared Neutral (MWBC)'
+    : 'Bench outlets, miter saw, lights • 1 Hot + 1 Dedicated Neutral';
+
+  // Circuit counts
+  document.getElementById('count_c208_3p').textContent = state.circuits.c208_3p;
+  document.getElementById('count_c208_1p').textContent = state.circuits.c208_1p;
+  document.getElementById('count_c120').textContent = state.circuits.c120;
+
+  const totalCircuits = state.circuits.c208_3p + state.circuits.c208_1p + state.circuits.c120;
+  document.getElementById('activeCircuitsBadge').textContent = `${totalCircuits} Circuit${totalCircuits === 1 ? '' : 's'}`;
+  document.getElementById('max120CapacityNote').textContent = `${totalSets * 3} circuits (MWBC) / ${totalSets} circuits (Dedicated)`;
+
+  // Check if reducing sets left current circuits over-capacity
+  const demand = computeConductorDemand(state.circuits, state.mwbc);
+  const isOverCapacity = demand.hotsNeeded > availHots || demand.neutralsNeeded > availNeutrals;
+  if (isOverCapacity) {
+    showTemporaryWarning(
+      'Current Circuit Mix Exceeds Available Conductors',
+      `Your active circuits require ${demand.hotsNeeded} hots & ${demand.neutralsNeeded} neutrals, but ${totalSets} set(s) only provide ${availHots} hots & ${availNeutrals} neutrals.`
+    );
+  }
+
+  // 1. Allocate Conductors Across Sets (Set 1 .. Set N)
+  const setsData = Array.from({ length: totalSets }, (_, idx) => ({
+    setNum: idx + 1,
+    A: null,
+    B: null,
+    C: null,
+    N: null
+  }));
+
+  // Allocate 208V 3-Phase circuits (uses A, B, C of a set)
+  let unallocated3P = 0;
+  for (let i = 0; i < state.circuits.c208_3p; i++) {
+    const targetSet = setsData.find(s => !s.A && !s.B && !s.C);
+    const label = `208V 3Ø #${i + 1}`;
+    if (targetSet) {
+      targetSet.A = { label, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+      targetSet.B = { label, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+      targetSet.C = { label, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+    } else {
+      unallocated3P++;
+    }
+  }
+
+  // Allocate 208V 1-Phase circuits (uses 2 phases across the least-loaded phases to keep 3Ø balance)
+  for (let i = 0; i < state.circuits.c208_1p; i++) {
+    const label = `208V 1Ø #${i + 1}`;
+    // Count free slots per phase across all sets
+    const phaseFreeCounts = ['A', 'B', 'C'].map(p => ({
+      phase: p,
+      free: setsData.filter(s => !s[p]).length
+    })).sort((x, y) => y.free - x.free);
+
+    if (phaseFreeCounts[0].free > 0 && phaseFreeCounts[1].free > 0) {
+      const p1 = phaseFreeCounts[0].phase;
+      const p2 = phaseFreeCounts[1].phase;
+      const s1 = setsData.find(s => !s[p1]);
+      const s2 = setsData.find(s => !s[p2]);
+      s1[p1] = { label, badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
+      s2[p2] = { label, badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
+    }
+  }
+
+  // Allocate 120V circuits + Neutrals
+  if (state.mwbc) {
+    // Group 120V circuits into bundles of up to 3 (A, B, C) sharing 1 Neutral
+    let cIdx = 0;
+    let groupNum = 1;
+    while (cIdx < state.circuits.c120) {
+      const groupSize = Math.min(3, state.circuits.c120 - cIdx);
+      // Find a set with a free neutral and available phase slots
+      let neutralSet = setsData.find(s => !s.N && (!s.A || !s.B || !s.C)) || setsData.find(s => !s.N);
+      const assignedIds = [];
+      for (let k = 0; k < groupSize; k++) {
+        const cNum = cIdx + k + 1;
+        const label = `120V #${cNum} (MWBC G${groupNum})`;
+        // Prefer phases inside neutralSet first, otherwise any free phase balanced across A/B/C
+        const preferredOrder = ['A', 'B', 'C'].sort((p1, p2) => {
+          const inSet1 = neutralSet && !neutralSet[p1] ? 0 : 1;
+          const inSet2 = neutralSet && !neutralSet[p2] ? 0 : 1;
+          if (inSet1 !== inSet2) return inSet1 - inSet2;
+          return setsData.filter(s => !s[p2]).length - setsData.filter(s => !s[p1]).length;
+        });
+        let placed = false;
+        for (const p of preferredOrder) {
+          const target = (neutralSet && !neutralSet[p]) ? neutralSet : setsData.find(s => !s[p]);
+          if (target) {
+            target[p] = { label, badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
+            assignedIds.push(`#${cNum}`);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) assignedIds.push(`#${cNum}`);
+      }
+      if (neutralSet) {
+        neutralSet.N = {
+          label: `Shared N (${assignedIds.join(', ')})`,
+          badge: 'bg-slate-200/15 text-slate-100 border-slate-400/40'
+        };
+      }
+      cIdx += groupSize;
+      groupNum++;
+    }
+  } else {
+    // Dedicated Neutral per 120V circuit
+    for (let i = 0; i < state.circuits.c120; i++) {
+      const cNum = i + 1;
+      // Pick phase with most free slots
+      const bestPhase = ['A', 'B', 'C']
+        .map(p => ({ p, free: setsData.filter(s => !s[p]).length }))
+        .sort((a, b) => b.free - a.free)[0].p;
+      const hotSet = setsData.find(s => !s[bestPhase]);
+      const neutralSet = (hotSet && !hotSet.N) ? hotSet : setsData.find(s => !s.N);
+      if (hotSet) {
+        hotSet[bestPhase] = {
+          label: `120V #${cNum} (Dedicated)`,
+          badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+        };
+      }
+      if (neutralSet) {
+        neutralSet.N = {
+          label: `Dedicated N (120V #${cNum})`,
+          badge: 'bg-slate-200/15 text-slate-100 border-slate-400/40'
+        };
+      }
+    }
+  }
+
+  // Render Section 4: Conductor Bundle & Phase Allocation Map
+  document.getElementById('sharedBondBadge').textContent =
+    `+ 1× #${spec.bondAwg} AWG Green Bonding Conductor (CEC Table 16)`;
+  document.getElementById('conductorSetsGrid').innerHTML = setsData.map(s => {
+    const renderWireRow = (phaseLabel, colorDot, assignment) => `
+      <div class="flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-slate-950/90 border border-slate-800/80 text-xs">
+        <div class="flex items-center gap-2 shrink-0">
+          <span class="w-2.5 h-2.5 rounded-full ${colorDot}"></span>
+          <span class="font-mono font-semibold text-slate-300">${phaseLabel}</span>
+        </div>
+        ${
+          assignment
+            ? `<span class="text-[11px] font-mono px-2 py-0.5 rounded border truncate ${assignment.badge}" title="${assignment.label}">${assignment.label}</span>`
+            : `<span class="text-[11px] font-mono text-slate-500 italic">Spare</span>`
+        }
+      </div>
+    `;
+    return `
+      <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-2">
+        <div class="flex items-center justify-between pb-1 border-b border-slate-800/80">
+          <span class="text-xs font-bold font-mono text-amber-300">Set ${s.setNum}</span>
+          <span class="text-[10px] font-mono text-slate-400">3 Hots + 1 Neutral</span>
+        </div>
+        ${renderWireRow('Phase A (Red)',   'bg-rose-500', s.A)}
+        ${renderWireRow('Phase B (Black)', 'bg-slate-600 border border-slate-400', s.B)}
+        ${renderWireRow('Phase C (Blue)',  'bg-sky-500', s.C)}
+        ${renderWireRow('Neutral (White)', 'bg-slate-100', s.N)}
+      </div>
+    `;
+  }).join('');
+
+  // 2. EMT Conduit Sizing & Fill Calculations (CEC Table 8 / 9G)
+  const hotsAndNeutralsCount = availHots + availNeutrals;
+  const totalWireAreaMm2 = (hotsAndNeutralsCount * spec.areaMm2) + spec.bondAreaMm2;
+  const minPassingEmt = EMT_SIZES.find(e => totalWireAreaMm2 <= e.maxFill40Mm2) || EMT_SIZES[EMT_SIZES.length - 1];
+  const previewEmt = EMT_SIZES.find(e => e.trade === state.selectedEmtTrade) || minPassingEmt;
+
+  const minFillPct = (totalWireAreaMm2 / minPassingEmt.totalAreaMm2) * 100;
+  const previewFillPct = (totalWireAreaMm2 / previewEmt.totalAreaMm2) * 100;
+
+  // Update KPI 3: Recommended EMT
+  document.getElementById('kpiEmtSize').textContent = `${minPassingEmt.trade} (${minPassingEmt.metric})`;
+  document.getElementById('kpiEmtFill').textContent = `${minFillPct.toFixed(1)}% Fill`;
+  const emtBarPct = Math.min(100, (minFillPct / 40) * 100);
+  const kpiEmtBar = document.getElementById('kpiEmtBar');
+  kpiEmtBar.style.width = `${emtBarPct}%`;
+  kpiEmtBar.className = `h-full rounded-full transition-all duration-300 ${minFillPct <= 40 ? 'bg-emerald-400' : 'bg-rose-500'}`;
+  document.getElementById('kpiEmtAreaNote').textContent =
+    `${totalWireAreaMm2.toFixed(1)} mm² wire area / ${minPassingEmt.maxFill40Mm2.toFixed(1)} mm² max (${minPassingEmt.totalAreaMm2} mm² ID)`;
+
+  // Render EMT Table
+  document.getElementById('selectedPipeBadge').textContent = `Previewing: ${previewEmt.trade} (${previewEmt.metric}) EMT`;
+  document.getElementById('emtTableBody').innerHTML = EMT_SIZES.map(e => {
+    const fillPct = (totalWireAreaMm2 / e.totalAreaMm2) * 100;
+    const passes = totalWireAreaMm2 <= e.maxFill40Mm2;
+    const isMinRec = e.trade === minPassingEmt.trade;
+    const isPreviewing = e.trade === previewEmt.trade;
+    return `
+      <tr onclick="selectEmtTrade('${e.trade}')"
+        class="cursor-pointer transition ${
+          isPreviewing ? 'bg-amber-500/15' : 'hover:bg-slate-800/60'
+        }">
+        <td class="py-2 px-2 font-bold text-slate-200">
+          ${e.trade} <span class="text-slate-400 font-normal">(${e.metric})</span>
+          ${isMinRec ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">MIN</span>' : ''}
+        </td>
+        <td class="py-2 px-2 text-slate-300">${e.totalAreaMm2} mm²</td>
+        <td class="py-2 px-2 text-slate-400">${e.maxFill40Mm2.toFixed(1)} mm²</td>
+        <td class="py-2 px-2 font-semibold ${passes ? 'text-emerald-300' : 'text-rose-400'}">${fillPct.toFixed(1)}%</td>
+        <td class="py-2 px-2 text-right">
+          <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${
+            passes
+              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+              : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+          }">
+            ${passes ? 'PASS' : 'OVER LIMIT'}
+          </span>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  // Render SVG Cross-Section of Wires Inside EMT Pipe
+  renderConduitSvg(previewEmt, totalSets, spec, previewFillPct);
+
+  // 3. CEC Table 5C Derating (All 3Ø hots are current-carrying; neutrals in balanced 3Ø MWBC or general bundle count toward CCCs conservatively)
+  // Under CEC Rule 4-004(1)(c), neutral of a 3-phase 4-wire system supplying mostly non-linear/single-phase loads or general conservative bundle count:
+  // Count all hots (3 * sets) as CCCs; note neutral status clearly.
+  const cccCount = availHots;
+  const derateInfo = getCecDeratingFactor(cccCount);
+  const effectiveAmps = Math.floor(spec.baseAmps90C * (derateInfo.pct / 100));
+
+  document.getElementById('kpiCccCount').textContent = `${cccCount} CCCs (${availHots} Hots)`;
+  document.getElementById('kpiDeratePct').textContent = `${derateInfo.pct}%`;
+  document.getElementById('kpiEffectiveAmps').textContent = `${effectiveAmps}A Effective`;
+  document.getElementById('kpiDerateBar').style.width = `${derateInfo.pct}%`;
+  document.getElementById('kpiDerateNote').textContent = `${derateInfo.label} • #${spec.awg} T90 = ${spec.baseAmps90C}A @ 90°C`;
+
+  // Update KPI 2: Conductors Used vs Available
+  document.getElementById('kpiBondTag').textContent = `+1 #${spec.bondAwg} Bond`;
+  document.getElementById('kpiHotsRatio').textContent = `${demand.hotsNeeded} / ${availHots}`;
+  document.getElementById('kpiNeutralsRatio').textContent = `${demand.neutralsNeeded} / ${availNeutrals}`;
+  const hotsPct = Math.min(100, Math.round((demand.hotsNeeded / availHots) * 100));
+  const neutralsPct = Math.min(100, Math.round((demand.neutralsNeeded / availNeutrals) * 100));
+  const hotsBar = document.getElementById('kpiHotsBar');
+  const neutralsBar = document.getElementById('kpiNeutralsBar');
+  hotsBar.style.width = `${hotsPct}%`;
+  neutralsBar.style.width = `${neutralsPct}%`;
+  hotsBar.className = `h-full rounded-full transition-all duration-300 ${demand.hotsNeeded > availHots ? 'bg-rose-500' : 'bg-amber-400'}`;
+  neutralsBar.className = `h-full rounded-full transition-all duration-300 ${demand.neutralsNeeded > availNeutrals ? 'bg-rose-500' : 'bg-sky-400'}`;
+
+  const spareHots = Math.max(0, availHots - demand.hotsNeeded);
+  const spareNeutrals = Math.max(0, availNeutrals - demand.neutralsNeeded);
+  document.getElementById('kpiSpareWiresNote').textContent =
+    `${spareHots} spare hot${spareHots === 1 ? '' : 's'}, ${spareNeutrals} spare neutral${spareNeutrals === 1 ? '' : 's'}`;
+
+  // 4. Subpanel Breaker Slots & 3-Phase Panelboard Schedule
+  const breakers = [];
+  let totalSlotsUsed = 0;
+  const pillSummary = [];
+
+  // 208V 3Ø -> 3-pole breakers
+  for (let i = 0; i < state.circuits.c208_3p; i++) {
+    breakers.push({
+      poles: 3,
+      title: `208V 3Ø #${i + 1}`,
+      subtitle: '3-Pole Breaker (A-B-C)',
+      style: 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+    });
+  }
+  if (state.circuits.c208_3p > 0) {
+    totalSlotsUsed += state.circuits.c208_3p * 3;
+    pillSummary.push(`${state.circuits.c208_3p}× 3-Pole (3Ø)`);
+  }
+
+  // 208V 1Ø -> 2-pole breakers
+  for (let i = 0; i < state.circuits.c208_1p; i++) {
+    breakers.push({
+      poles: 2,
+      title: `208V 1Ø #${i + 1}`,
+      subtitle: '2-Pole Breaker',
+      style: 'bg-purple-500/15 border-purple-500/50 text-purple-200'
+    });
+  }
+  if (state.circuits.c208_1p > 0) {
+    totalSlotsUsed += state.circuits.c208_1p * 2;
+    pillSummary.push(`${state.circuits.c208_1p}× 2-Pole (208V)`);
+  }
+
+  // 120V circuits -> 3-pole common-trip MWBC breakers or 1-pole breakers
+  if (state.circuits.c120 > 0) {
+    if (state.mwbc) {
+      const fullGroups = Math.floor(state.circuits.c120 / 3);
+      const rem = state.circuits.c120 % 3;
+      for (let g = 0; g < fullGroups; g++) {
+        const start = g * 3 + 1;
+        breakers.push({
+          poles: 3,
+          title: `120V MWBC #${start}–${start + 2}`,
+          subtitle: '3-Pole Common-Trip (A+B+C)',
+          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
+        });
+      }
+      totalSlotsUsed += fullGroups * 3;
+      if (fullGroups > 0) pillSummary.push(`${fullGroups}× 3-Pole MWBC`);
+
+      if (rem === 2) {
+        const start = fullGroups * 3 + 1;
+        breakers.push({
+          poles: 2,
+          title: `120V MWBC #${start}–${start + 1}`,
+          subtitle: '2-Pole Common-Trip',
+          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
+        });
+        totalSlotsUsed += 2;
+        pillSummary.push(`1× 2-Pole MWBC`);
+      } else if (rem === 1) {
+        const num = fullGroups * 3 + 1;
+        breakers.push({
+          poles: 1,
+          title: `120V #${num}`,
+          subtitle: '1-Pole Breaker',
+          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
+        });
+        totalSlotsUsed += 1;
+        pillSummary.push(`1× 1-Pole (120V)`);
+      }
+    } else {
+      for (let i = 0; i < state.circuits.c120; i++) {
+        breakers.push({
+          poles: 1,
+          title: `120V #${i + 1}`,
+          subtitle: '1-Pole Dedicated N',
+          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
+        });
+      }
+      totalSlotsUsed += state.circuits.c120;
+      pillSummary.push(`${state.circuits.c120}× 1-Pole (120V)`);
+    }
+  }
+
+  const recPanelSpaces = PANEL_SPACES.find(sp => sp >= Math.max(1, totalSlotsUsed)) || 84;
+  const sparePanelSlots = recPanelSpaces - totalSlotsUsed;
+
+  // Update KPI 1: Circuits & Breaker Slots
+  document.getElementById('kpiPanelBadge').textContent = `${recPanelSpaces}-Space 3Ø`;
+  document.getElementById('kpiTotalCircuits').textContent = `${totalCircuits} Circuit${totalCircuits === 1 ? '' : 's'}`;
+  document.getElementById('kpiTotalSlots').textContent = `${totalSlotsUsed} Slot${totalSlotsUsed === 1 ? '' : 's'}`;
+  document.getElementById('kpiSlotsBar').style.width = `${Math.min(100, Math.round((totalSlotsUsed / recPanelSpaces) * 100))}%`;
+  document.getElementById('kpiPanelSubnote').textContent =
+    `Min ${recPanelSpaces}-space 120/208V 3Ø panel (${sparePanelSlots} spare slots)`;
+
+  // Breaker summary pills
+  const pillsContainer = document.getElementById('breakerSummaryPills');
+  pillsContainer.innerHTML = pillSummary.length > 0
+    ? pillSummary.map(p => `<span class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200">${p}</span>`).join('') +
+      `<span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">+${sparePanelSlots} Spare</span>`
+    : `<span class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-500">0 Breaker Slots Used</span>`;
+
+  // Build 2-Column Odd/Even 3-Phase Panelboard Diagram
+  const rowsPerCol = recPanelSpaces / 2;
+  const leftBus = Array.from({ length: rowsPerCol }, (_, r) => ({
+    slot: r * 2 + 1,
+    phase: PHASES[r % 3],
+    breaker: null,
+    span: 0,
+    skip: false
+  }));
+  const rightBus = Array.from({ length: rowsPerCol }, (_, r) => ({
+    slot: r * 2 + 2,
+    phase: PHASES[r % 3],
+    breaker: null,
+    span: 0,
+    skip: false
+  }));
+
+  function placeInBus(bus, brk) {
+    for (let r = 0; r <= bus.length - brk.poles; r++) {
+      let free = true;
+      for (let k = 0; k < brk.poles; k++) {
+        if (bus[r + k].breaker || bus[r + k].skip) {
+          free = false;
+          break;
+        }
+      }
+      if (free) {
+        bus[r].breaker = brk;
+        bus[r].span = brk.poles;
+        for (let k = 1; k < brk.poles; k++) bus[r + k].skip = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  breakers.forEach((brk, idx) => {
+    const firstTry = idx % 2 === 0 ? leftBus : rightBus;
+    const secondTry = idx % 2 === 0 ? rightBus : leftBus;
+    if (!placeInBus(firstTry, brk)) placeInBus(secondTry, brk);
+  });
+
+  document.getElementById('panelDiagramTitle').textContent = `120/208V 3Ø 4-Wire Panelboard (${recPanelSpaces} Spaces)`;
+  document.getElementById('panelDiagramStats').textContent = `${totalSlotsUsed} Used Slots • ${sparePanelSlots} Spare Slots`;
+
+  function renderBusColumn(bus, heading) {
+    let html = `<div class="space-y-1.5"><div class="text-[10px] font-mono uppercase tracking-wider text-slate-500 px-1">${heading}</div>`;
+    for (let r = 0; r < bus.length; r++) {
+      const item = bus[r];
+      if (item.skip) continue;
+      if (item.breaker) {
+        const slotSpanLabel = item.span > 1
+          ? `#${item.slot}–${bus[r + item.span - 1].slot}`
+          : `#${item.slot}`;
+        const phaseDots = Array.from({ length: item.span }, (_, k) => {
+          const ph = bus[r + k].phase;
+          return `<span class="w-2 h-2 rounded-full ${ph.dot}" title="${ph.name} (${ph.color})"></span>`;
+        }).join('');
+        html += `
+          <div class="px-3 py-2 rounded-lg border ${item.breaker.style} flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-950/75 text-slate-200 shrink-0">${slotSpanLabel}</span>
+              <div class="flex flex-col gap-0.5 shrink-0">${phaseDots}</div>
+              <div class="min-w-0">
+                <div class="text-xs font-semibold truncate">${item.breaker.title}</div>
+                <div class="text-[10px] opacity-80 truncate">${item.breaker.subtitle}</div>
+              </div>
+            </div>
+            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-950/60 shrink-0">${item.span}P</span>
+          </div>
+        `;
+      } else {
+        html += `
+          <div class="px-3 py-1.5 rounded-lg border border-dashed border-slate-800 bg-slate-900/40 flex items-center justify-between text-xs text-slate-500">
+            <div class="flex items-center gap-2">
+              <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-500">#${item.slot}</span>
+              <span class="w-2 h-2 rounded-full ${item.phase.dot} opacity-65"></span>
+              <span class="font-mono text-[11px]">${item.phase.name} (${item.phase.color})</span>
+            </div>
+            <span class="font-mono text-[10px] italic">Spare Slot</span>
+          </div>
+        `;
+      }
+    }
+    html += `</div>`;
+    return html;
+  }
+
+  document.getElementById('panelboardColumns').innerHTML =
+    renderBusColumn(leftBus, 'Odd Spaces (Left Bus)') +
+    renderBusColumn(rightBus, 'Even Spaces (Right Bus)');
+
+  // 5. Subpanel Breakpoint Advisory & Comparison Table
+  const subpanelBetter = totalSets >= 5 || totalSlotsUsed >= 12;
+  const advisoryBox = document.getElementById('subpanelAdvisoryBox');
+  if (totalSets >= 5) {
+    advisoryBox.classList.remove('hidden');
+    document.getElementById('subpanelAdvisoryTitle').textContent =
+      `Subpanel Breakpoint Advisory (${totalSets} Sets = ${totalWiresInPipe} Conductors)`;
+    document.getElementById('subpanelAdvisoryText').textContent =
+      `Pulling ${totalSets} full branch sets requires ${totalWiresInPipe} conductors in ${minPassingEmt.trade} (${minPassingEmt.metric}) EMT and consumes ${totalSlotsUsed} breaker spaces back at your main electrical room. Instead, pulling a single 5-wire 3-phase feeder (3 Hots + 1 Neutral + 1 Bond, e.g., #6 or #4 AWG T90 in 1" or 1-1/4" EMT) uses only 3 breaker spaces in the main panel and puts a local ${recPanelSpaces}-space 3Ø subpanel right in your workshop.`;
+  } else {
+    advisoryBox.classList.add('hidden');
+  }
+
+  document.getElementById('compSetsLabel').textContent = `${totalSets} Set${totalSets === 1 ? '' : 's'}`;
+  const verdictEl = document.getElementById('architectureVerdict');
+  verdictEl.textContent = subpanelBetter ? 'Local Subpanel Recommended' : 'Individual Branch Pulls Viable';
+  verdictEl.className = subpanelBetter
+    ? 'text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold'
+    : 'text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+
+  document.getElementById('comparisonTableBody').innerHTML = `
+    <tr>
+      <td class="py-2.5 px-3 font-medium text-slate-300">Conductors in Pipe</td>
+      <td class="py-2.5 px-3 font-mono text-slate-200">${totalWiresInPipe} wires (${availHots}H + ${availNeutrals}N + 1G)</td>
+      <td class="py-2.5 px-3 font-mono text-amber-300">5 wires (3H + 1N + 1G)</td>
+    </tr>
+    <tr>
+      <td class="py-2.5 px-3 font-medium text-slate-300">EMT Conduit Size</td>
+      <td class="py-2.5 px-3 font-mono text-slate-200">${minPassingEmt.trade} (${minPassingEmt.metric}) EMT (#${spec.awg} AWG)</td>
+      <td class="py-2.5 px-3 font-mono text-amber-300">1" (27mm) or 1-1/4" (35mm) EMT (60A–100A feeder)</td>
+    </tr>
+    <tr>
+      <td class="py-2.5 px-3 font-medium text-slate-300">Main Panel Spaces Used</td>
+      <td class="py-2.5 px-3 font-mono text-slate-200">${totalSlotsUsed} spaces in main electrical room</td>
+      <td class="py-2.5 px-3 font-mono text-amber-300">3 spaces (1× 3-Pole Feeder Breaker)</td>
+    </tr>
+    <tr>
+      <td class="py-2.5 px-3 font-medium text-slate-300">CEC Table 5C Derating</td>
+      <td class="py-2.5 px-3 font-mono text-slate-200">${derateInfo.pct}% (${cccCount} CCCs in raceway)</td>
+      <td class="py-2.5 px-3 font-mono text-amber-300">100% (Only 3 CCCs in feeder pipe)</td>
+    </tr>
+    <tr>
+      <td class="py-2.5 px-3 font-medium text-slate-300">Future Expansion</td>
+      <td class="py-2.5 px-3 text-slate-400">Limited to ${spareHots} spare hot(s) in pipe</td>
+      <td class="py-2.5 px-3 text-slate-200">${sparePanelSlots} open spaces right in your workshop</td>
+    </tr>
+  `;
+
+  // Update Circuit Permutations Explorer
+  renderPermutations();
+
+  // Keep the address bar in step with the configuration so it can be shared
+  syncUrlFromState();
+}
+
+// SVG Conduit Cross-Section Packing Visualizer
+function renderConduitSvg(emt, totalSets, spec, fillPct) {
+  const svg = document.getElementById('conduitSvg');
+  const cx = 120;
+  const cy = 120;
+  const outerR = 104;
+  const innerR = 92;
+
+  // Build list of wires to pack
+  const wires = [];
+  for (let s = 0; s < totalSets; s++) {
+    wires.push({ color: '#f43f5e', stroke: '#fda4af', area: spec.areaMm2 }); // Phase A Red
+    wires.push({ color: '#334155', stroke: '#94a3b8', area: spec.areaMm2 }); // Phase B Black
+    wires.push({ color: '#0ea5e9', stroke: '#7dd3fc', area: spec.areaMm2 }); // Phase C Blue
+    wires.push({ color: '#f8fafc', stroke: '#94a3b8', area: spec.areaMm2 }); // Neutral White
+  }
+  wires.push({ color: '#10b981', stroke: '#6ee7b7', area: spec.bondAreaMm2 }); // Shared Green Bond
+
+  // Visual wire radius scaled proportionally to conduit inner area
+  const areaRatio = spec.areaMm2 / emt.totalAreaMm2;
+  let wireR = Math.sqrt(areaRatio) * innerR * 0.92;
+  wireR = Math.max(4.5, Math.min(18, wireR));
+
+  // Concentric ring packing from center outward
+  const positions = [];
+  if (wires.length > 0) {
+    positions.push({ x: cx, y: cy });
+    let placed = 1;
+    let ring = 1;
+    while (placed < wires.length) {
+      const ringRadius = Math.min(innerR - wireR - 2, ring * (wireR * 2.08));
+      const maxInRing = Math.max(6, Math.floor((2 * Math.PI * ringRadius) / (wireR * 2.05)));
+      const countInRing = Math.min(wires.length - placed, maxInRing);
+      for (let i = 0; i < countInRing; i++) {
+        const angle = (2 * Math.PI * i) / countInRing - Math.PI / 2;
+        positions.push({
+          x: cx + ringRadius * Math.cos(angle),
+          y: cy + ringRadius * Math.sin(angle)
+        });
+        placed++;
+      }
+      ring++;
+      if (ring > 8) break;
+    }
+  }
+
+  const passes = fillPct <= 40;
+  const pipeStroke = passes ? '#64748b' : '#f43f5e';
+
+  let svgHtml = `
+    <circle cx="${cx}" cy="${cy}" r="${outerR}" fill="#1e293b" stroke="${pipeStroke}" stroke-width="4" />
+    <circle cx="${cx}" cy="${cy}" r="${innerR}" fill="#020617" stroke="#334155" stroke-width="1.5" />
+  `;
+
+  wires.forEach((w, idx) => {
+    const pos = positions[idx] || { x: cx, y: cy };
+    svgHtml += `
+      <circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="${wireR.toFixed(1)}"
+        fill="${w.color}" stroke="${w.stroke}" stroke-width="1" />
+    `;
+  });
+
+  // Center badge overlay showing trade size & fill %
+  svgHtml += `
+    <rect x="64" y="196" width="112" height="24" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1" />
+    <text x="120" y="212" text-anchor="middle" fill="${passes ? '#6ee7b7' : '#fda4af'}"
+      font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">
+      ${emt.trade} • ${fillPct.toFixed(1)}% Fill
+    </text>
+  `;
+
+  svg.innerHTML = svgHtml;
+}
+

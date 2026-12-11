@@ -1,0 +1,142 @@
+// Shareable configuration links.
+//
+// The full planner configuration lives in the URL query string, e.g.
+//   index.html?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
+// The address bar is rewritten (without adding history entries) on every
+// change, so the current URL is always a link to what is on screen.
+// Values read from a URL are validated before use: anything unknown or out
+// of range is ignored and the default is kept.
+
+const SHARE_LIMITS = {
+  minSets: 1,
+  maxSets: 12,
+  maxCircuits: 36 // 12 sets × 3 hots: no mix can need more than this
+};
+
+// Permutation-explorer controls: [URL key, <select> id, default value]
+const SHARE_SELECTS = [
+  ['min3p', 'permFilterMin3P', '0'],
+  ['min120', 'permFilterMin120', '0'],
+  ['pack', 'permPackedMode', 'max'],
+  ['sort', 'permSortBy', 'fill']
+];
+
+function parseIntInRange(raw, min, max) {
+  if (raw === null || !/^\d+$/.test(raw)) return null;
+  const n = parseInt(raw, 10);
+  return n >= min && n <= max ? n : null;
+}
+
+// EMT sizes are identified in links by their metric size ("21" for 21 mm)
+// because the imperial trade sizes contain quote characters.
+function emtMetricCode(emt) {
+  return emt.metric.replace(/\D/g, '');
+}
+
+function applyStateFromUrl(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  if ([...params.keys()].length === 0) return false;
+
+  const sets = parseIntInRange(params.get('sets'), SHARE_LIMITS.minSets, SHARE_LIMITS.maxSets);
+  if (sets !== null) state.sets = sets;
+
+  const awg = parseIntInRange(params.get('awg'), 10, 12);
+  if (awg !== null && WIRE_SPECS[awg]) state.awg = awg;
+
+  const mwbc = params.get('mwbc');
+  if (mwbc === '1' || mwbc === '0') state.mwbc = mwbc === '1';
+
+  for (const [key, type] of [['c3p', 'c208_3p'], ['c1p', 'c208_1p'], ['c120', 'c120']]) {
+    const n = parseIntInRange(params.get(key), 0, SHARE_LIMITS.maxCircuits);
+    if (n !== null) state.circuits[type] = n;
+  }
+
+  const emt = EMT_SIZES.find(e => emtMetricCode(e) === params.get('emt'));
+  state.selectedEmtTrade = emt ? emt.trade : null;
+
+  for (const [key, id] of SHARE_SELECTS) {
+    const value = params.get(key);
+    const select = document.getElementById(id);
+    if (value !== null && [...select.options].some(o => o.value === value)) {
+      select.value = value;
+    }
+  }
+
+  if (params.get('view') === 'permutations') state.activeView = 'permutations';
+  return true;
+}
+
+function buildShareParams() {
+  const params = new URLSearchParams();
+  params.set('sets', state.sets);
+  params.set('awg', state.awg);
+  params.set('mwbc', state.mwbc ? '1' : '0');
+  params.set('c3p', state.circuits.c208_3p);
+  params.set('c1p', state.circuits.c208_1p);
+  params.set('c120', state.circuits.c120);
+
+  const emt = EMT_SIZES.find(e => e.trade === state.selectedEmtTrade);
+  if (emt) params.set('emt', emtMetricCode(emt));
+
+  // Only record explorer settings that differ from the defaults, to keep links short
+  for (const [key, id, def] of SHARE_SELECTS) {
+    const value = document.getElementById(id).value;
+    if (value !== def) params.set(key, value);
+  }
+
+  if (state.activeView === 'permutations') params.set('view', 'permutations');
+  return params;
+}
+
+function buildShareUrl() {
+  const url = new URL(window.location.href);
+  url.search = buildShareParams().toString();
+  url.hash = '';
+  return url.toString();
+}
+
+function syncUrlFromState() {
+  const next = '?' + buildShareParams().toString();
+  if (window.location.search === next) return;
+  try {
+    history.replaceState(null, '', next + window.location.hash);
+  } catch (err) {
+    // Some browsers refuse history changes on file:// pages; the
+    // "Copy Share Link" button still builds the link directly.
+  }
+}
+
+let shareToastTimer = null;
+
+function showShareToast(message, linkToShow) {
+  const toast = document.getElementById('shareToast');
+  const input = document.getElementById('shareToastInput');
+  document.getElementById('shareToastText').textContent = message;
+  toast.classList.remove('hidden');
+  clearTimeout(shareToastTimer);
+
+  if (linkToShow) {
+    input.value = linkToShow;
+    input.classList.remove('hidden');
+    input.focus();
+    input.select();
+    shareToastTimer = setTimeout(() => toast.classList.add('hidden'), 15000);
+  } else {
+    input.classList.add('hidden');
+    shareToastTimer = setTimeout(() => toast.classList.add('hidden'), 2500);
+  }
+}
+
+async function copyShareLink() {
+  const link = buildShareUrl();
+  if (link.startsWith('file:')) {
+    showShareToast('This copy is running from a local file, so the link only works on this computer. Use the hosted site to share:', link);
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    showShareToast('Share link copied to clipboard');
+  } catch (err) {
+    showShareToast('Copy this link to share the configuration:', link);
+  }
+}

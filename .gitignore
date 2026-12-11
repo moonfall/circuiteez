@@ -1,0 +1,4 @@
+.DS_Store
+*.log
+# Downloaded originals the site was built from (kept locally, not committed)
+3_phase_workshop_circuit_conductor_calculator*.html
