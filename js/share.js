@@ -2,6 +2,7 @@
 //
 // The full planner configuration lives in the URL query string, e.g.
 //   index.html?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
+// plus the load inventory, compactly encoded in `inv` (see js/inventory.js).
 // The address bar is rewritten (without adding history entries) on every
 // change, so the current URL is always a link to what is on screen.
 // Values read from a URL are validated before use: anything unknown or out
@@ -64,6 +65,12 @@ function applyStateFromUrl(search = window.location.search) {
   }
 
   if (params.get('view') === 'permutations') state.activeView = 'permutations';
+
+  const inv = params.get('inv');
+  if (inv) {
+    const items = decodeInventory(inv);
+    if (items) state.inventory = items;
+  }
   return true;
 }
 
@@ -86,6 +93,9 @@ function buildShareParams() {
   }
 
   if (state.activeView === 'permutations') params.set('view', 'permutations');
+
+  const inv = encodeInventory(state.inventory);
+  if (inv) params.set('inv', inv);
   return params;
 }
 
@@ -96,8 +106,29 @@ function buildShareUrl() {
   return url.toString();
 }
 
+// The last configuration is also kept in this browser, so opening the bare
+// site address (no ?query) picks up where you left off.
+const LAST_CONFIG_KEY = 'circuiteez:lastConfig';
+
+function saveLastConfig(search) {
+  try {
+    localStorage.setItem(LAST_CONFIG_KEY, search);
+  } catch (err) {
+    // Storage may be disabled (private browsing); links still work.
+  }
+}
+
+function loadLastConfig() {
+  try {
+    return localStorage.getItem(LAST_CONFIG_KEY);
+  } catch (err) {
+    return null;
+  }
+}
+
 function syncUrlFromState() {
   const next = '?' + buildShareParams().toString();
+  saveLastConfig(next);
   if (window.location.search === next) return;
   try {
     history.replaceState(null, '', next + window.location.hash);

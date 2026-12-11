@@ -21,12 +21,31 @@ Then open <http://localhost:8000>.
 You can also double-click `index.html` to open it straight from disk. Everything works
 that way except sharing: a `file://` link only works on your own computer.
 
+## Load inventory
+
+The **Load Inventory & Circuit Assignments** section lists your tools, outlets and
+equipment. For each load you can set:
+
+- **Now / Later**: the voltage it needs today, and optionally after an upgrade
+  (e.g. a 120V table saw you plan to swap for a 3-phase one)
+- **Need**: required or optional
+- **Circuit use**: dedicated (its own circuit) or shareable with other shareable loads
+- **Assigned to**: one of the circuits from the circuit mix, e.g. `120V #3`
+
+Assignment is manual. The status column flags problems: a dedicated load sharing a
+circuit, a circuit with the wrong voltage, a circuit that no longer exists after you
+lowered a count, or a required load that isn't assigned. Assigned names appear on the
+panel schedule and as tooltips on the conductor map.
+
 ## Sharing a configuration
 
 The full configuration is kept in the page URL, and the address bar updates as you
 change things. To share, click **Copy Share Link** in the header (or copy the address bar)
 and send the link. Opening it loads the same sets, wire gauge, MWBC setting, circuit mix,
-EMT preview, and Permutations Explorer filters.
+EMT preview, Permutations Explorer filters, and load inventory.
+
+Your last configuration is also saved in your browser, so opening the plain site
+address picks up where you left off. A shared link always takes priority.
 
 Example:
 
@@ -43,6 +62,7 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `emt` | EMT size being previewed, in mm (optional) | `16`, `21`, `27`, `35`, `41`, `53`, `63`, `78` |
 | `view` | Open on the explorer tab (optional) | `permutations` |
 | `min3p`, `min1p`, `min120`, `pack`, `sort` | Explorer filters (optional, only when changed) | as in the dropdowns |
+| `inv` | Load inventory (optional), compactly encoded | written by the app |
 
 Unknown or out-of-range values are ignored and the defaults are used instead.
 
@@ -61,6 +81,7 @@ repository is private (private-repo Pages needs a paid GitHub plan).
 ```
 index.html          Page markup (Tailwind CSS via CDN)
 js/calculator.js    CEC tables and all calculation / rendering logic
+js/inventory.js     Load inventory: editing, assignment checks, link encoding
 js/share.js         Reads and writes the configuration in the URL; Copy Share Link
 js/main.js          Startup: restore from the URL, then render
 ```

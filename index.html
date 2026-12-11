@@ -349,6 +349,46 @@
       </div>
     </div>
 
+    <!-- Load Inventory & Circuit Assignments -->
+    <section id="inventorySection" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 text-[10px] font-mono font-bold rounded bg-sky-500 text-slate-950">INVENTORY</span>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400">Load Inventory &amp; Circuit Assignments</h2>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">
+            Name your tools and outlets, note what voltage they need now and later, and assign each to a circuit. Assigned names appear on the panel schedule below.
+          </p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="inventorySummary" class="text-xs font-mono px-3 py-1 rounded-xl bg-slate-950 border border-slate-700 text-slate-300">No loads yet</span>
+          <button type="button" id="inventoryAddBtn" onclick="addInventoryItem()"
+            class="px-3 py-1.5 text-xs font-bold rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            + Add Load
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead class="bg-slate-950 border-b border-slate-800 text-[11px] uppercase text-slate-400 font-mono">
+            <tr>
+              <th class="py-2.5 px-2">Load</th>
+              <th class="py-2.5 px-2">Now</th>
+              <th class="py-2.5 px-2">Later</th>
+              <th class="py-2.5 px-2">Need</th>
+              <th class="py-2.5 px-2">Circuit Use</th>
+              <th class="py-2.5 px-2">Assigned To</th>
+              <th class="py-2.5 px-2">Status</th>
+              <th class="py-2.5 px-2"><span class="sr-only">Remove</span></th>
+            </tr>
+          </thead>
+          <tbody id="inventoryTableBody" class="divide-y divide-slate-800/70 bg-slate-900/60"></tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- 3B. Circuit Permutations Explorer (Always visible + accessible via Top Tab) -->
     <section id="permutationsSection" class="bg-slate-900 border-2 border-amber-500/40 rounded-2xl p-5 shadow-xl space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -509,6 +549,7 @@
   </div>
 
   <script src="js/calculator.js"></script>
+  <script src="js/inventory.js"></script>
   <script src="js/share.js"></script>
   <script src="js/main.js"></script>
 </body>

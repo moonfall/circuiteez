@@ -33,6 +33,7 @@ const state = {
   mwbc: true,
   selectedEmtTrade: null, // null = auto-select minimum passing EMT
   activeView: 'planner',
+  inventory: [], // named loads; see js/inventory.js
   circuits: {
     c208_3p: 1,
     c208_1p: 1,
@@ -53,6 +54,7 @@ function switchView(view) {
   }`;
 
   document.getElementById('plannerMainWorkspace').classList.toggle('hidden', isPerm);
+  document.getElementById('inventorySection').classList.toggle('hidden', isPerm);
   document.getElementById('conductorMapSection').classList.toggle('hidden', isPerm);
   document.getElementById('panelScheduleSection').classList.toggle('hidden', isPerm);
   syncUrlFromState();
@@ -383,9 +385,10 @@ function updateAll() {
     const targetSet = setsData.find(s => !s.A && !s.B && !s.C);
     const label = `208V 3Ø #${i + 1}`;
     if (targetSet) {
-      targetSet.A = { label, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-      targetSet.B = { label, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
-      targetSet.C = { label, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+      const loads = loadNamesFor('c208_3p', i + 1);
+      targetSet.A = { label, loads, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+      targetSet.B = { label, loads, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+      targetSet.C = { label, loads, badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
     } else {
       unallocated3P++;
     }
@@ -405,8 +408,9 @@ function updateAll() {
       const p2 = phaseFreeCounts[1].phase;
       const s1 = setsData.find(s => !s[p1]);
       const s2 = setsData.find(s => !s[p2]);
-      s1[p1] = { label, badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
-      s2[p2] = { label, badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
+      const loads = loadNamesFor('c208_1p', i + 1);
+      s1[p1] = { label, loads, badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
+      s2[p2] = { label, loads, badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40' };
     }
   }
 
@@ -434,7 +438,7 @@ function updateAll() {
         for (const p of preferredOrder) {
           const target = (neutralSet && !neutralSet[p]) ? neutralSet : setsData.find(s => !s[p]);
           if (target) {
-            target[p] = { label, badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
+            target[p] = { label, loads: loadNamesFor('c120', cNum), badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40' };
             assignedIds.push(`#${cNum}`);
             placed = true;
             break;
@@ -464,6 +468,7 @@ function updateAll() {
       if (hotSet) {
         hotSet[bestPhase] = {
           label: `120V #${cNum} (Dedicated)`,
+          loads: loadNamesFor('c120', cNum),
           badge: 'bg-sky-500/20 text-sky-300 border-sky-500/40'
         };
       }
@@ -488,7 +493,7 @@ function updateAll() {
         </div>
         ${
           assignment
-            ? `<span class="text-[11px] font-mono px-2 py-0.5 rounded border truncate ${assignment.badge}" title="${assignment.label}">${assignment.label}</span>`
+            ? `<span class="text-[11px] font-mono px-2 py-0.5 rounded border truncate ${assignment.badge}" title="${escapeHtml(assignment.label + (assignment.loads && assignment.loads.length ? ': ' + assignment.loads.join(', ') : ''))}">${assignment.label}${assignment.loads && assignment.loads.length ? ' •' : ''}</span>`
             : `<span class="text-[11px] font-mono text-slate-500 italic">Spare</span>`
         }
       </div>
@@ -602,6 +607,7 @@ function updateAll() {
     breakers.push({
       poles: 3,
       title: `208V 3Ø #${i + 1}`,
+      loads: loadNamesFor('c208_3p', i + 1).join(', '),
       subtitle: '3-Pole Breaker (A-B-C)',
       style: 'bg-amber-500/15 border-amber-500/50 text-amber-200'
     });
@@ -616,6 +622,7 @@ function updateAll() {
     breakers.push({
       poles: 2,
       title: `208V 1Ø #${i + 1}`,
+      loads: loadNamesFor('c208_1p', i + 1).join(', '),
       subtitle: '2-Pole Breaker',
       style: 'bg-purple-500/15 border-purple-500/50 text-purple-200'
     });
@@ -623,6 +630,16 @@ function updateAll() {
   if (state.circuits.c208_1p > 0) {
     totalSlotsUsed += state.circuits.c208_1p * 2;
     pillSummary.push(`${state.circuits.c208_1p}× 2-Pole (208V)`);
+  }
+
+  // Loads on a multi-wire breaker, labelled by circuit: "#4 Lights • #5 Bench"
+  function groupLoads(start, size) {
+    const parts = [];
+    for (let n = start; n < start + size; n++) {
+      const names = loadNamesFor('c120', n);
+      if (names.length) parts.push(`#${n} ${names.join(', ')}`);
+    }
+    return parts.join(' • ');
   }
 
   // 120V circuits -> 3-pole common-trip MWBC breakers or 1-pole breakers
@@ -635,6 +652,7 @@ function updateAll() {
         breakers.push({
           poles: 3,
           title: `120V MWBC #${start}–${start + 2}`,
+          loads: groupLoads(start, 3),
           subtitle: '3-Pole Common-Trip (A+B+C)',
           style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
         });
@@ -647,6 +665,7 @@ function updateAll() {
         breakers.push({
           poles: 2,
           title: `120V MWBC #${start}–${start + 1}`,
+          loads: groupLoads(start, 2),
           subtitle: '2-Pole Common-Trip',
           style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
         });
@@ -657,6 +676,7 @@ function updateAll() {
         breakers.push({
           poles: 1,
           title: `120V #${num}`,
+          loads: loadNamesFor('c120', num).join(', '),
           subtitle: '1-Pole Breaker',
           style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
         });
@@ -668,6 +688,7 @@ function updateAll() {
         breakers.push({
           poles: 1,
           title: `120V #${i + 1}`,
+          loads: loadNamesFor('c120', i + 1).join(', '),
           subtitle: '1-Pole Dedicated N',
           style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
         });
@@ -761,6 +782,7 @@ function updateAll() {
               <div class="min-w-0">
                 <div class="text-xs font-semibold truncate">${item.breaker.title}</div>
                 <div class="text-[10px] opacity-80 truncate">${item.breaker.subtitle}</div>
+                ${item.breaker.loads ? `<div class="text-[11px] font-semibold text-slate-100 truncate" title="${escapeHtml(item.breaker.loads)}">${escapeHtml(item.breaker.loads)}</div>` : ''}
               </div>
             </div>
             <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-950/60 shrink-0">${item.span}P</span>
@@ -837,6 +859,8 @@ function updateAll() {
 
   // Update Circuit Permutations Explorer
   renderPermutations();
+
+  renderInventory();
 
   // Keep the address bar in step with the configuration so it can be shared
   syncUrlFromState();
