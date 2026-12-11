@@ -34,6 +34,7 @@ const state = {
   selectedEmtTrade: null, // null = auto-select minimum passing EMT
   activeView: 'planner',
   inventory: [], // named loads; see js/inventory.js
+  feeder: { ...FEEDER_DEFAULTS }, // subpanel feeder inputs; see js/sizing.js
   circuits: {
     c208_3p: 1,
     c208_1p: 1,
@@ -41,27 +42,34 @@ const state = {
   }
 };
 
-function switchView(view) {
-  state.activeView = view;
-  const isPerm = view === 'permutations';
-  const tabPlanner = document.getElementById('tabBtnPlanner');
-  const tabPerm = document.getElementById('tabBtnPermutations');
-  tabPlanner.className = `px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${
-    !isPerm ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60'
-  }`;
-  tabPerm.className = `px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 ${
-    isPerm ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60'
-  }`;
+// Which sections each top tab shows
+const VIEWS = {
+  planner: {
+    tab: 'tabBtnPlanner',
+    sections: ['plannerMainWorkspace', 'inventorySection', 'permutationsSection', 'conductorMapSection', 'panelScheduleSection']
+  },
+  permutations: { tab: 'tabBtnPermutations', sections: ['permutationsSection'] },
+  sizing: { tab: 'tabBtnSizing', sections: ['sizingSection'] }
+};
+const ALL_VIEW_SECTIONS = [...new Set(Object.values(VIEWS).flatMap(v => v.sections))];
 
-  document.getElementById('plannerMainWorkspace').classList.toggle('hidden', isPerm);
-  document.getElementById('inventorySection').classList.toggle('hidden', isPerm);
-  document.getElementById('conductorMapSection').classList.toggle('hidden', isPerm);
-  document.getElementById('panelScheduleSection').classList.toggle('hidden', isPerm);
+function switchView(view) {
+  if (!VIEWS[view]) view = 'planner';
+  state.activeView = view;
+  for (const [name, def] of Object.entries(VIEWS)) {
+    const active = name === view;
+    document.getElementById(def.tab).className = `px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 ${
+      active ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60'
+    }`;
+  }
+  for (const id of ALL_VIEW_SECTIONS) {
+    document.getElementById(id).classList.toggle('hidden', !VIEWS[view].sections.includes(id));
+  }
   syncUrlFromState();
 }
 
 function jumpToPermutations() {
-  if (state.activeView === 'permutations') {
+  if (state.activeView !== 'planner') {
     switchView('planner');
   }
   const el = document.getElementById('permutationsSection');
@@ -810,6 +818,14 @@ function updateAll() {
     renderBusColumn(rightBus, 'Even Spaces (Right Bus)');
 
   // 5. Subpanel Breakpoint Advisory & Comparison Table
+  // Option B uses the feeder chosen on the Feeder & EMT Sizing tab
+  const feeder = sizeFeeder(state.feeder);
+  const feederDesc = feeder.error
+    ? `${state.feeder.amps} A feeder (see Feeder & EMT Sizing)`
+    : `${state.feeder.amps} A feeder: 4× ${awgLabel(feeder.phase.size)} + ${awgLabel(feeder.bond.size)} bond`;
+  const feederEmt = feeder.error || !feeder.fit
+    ? 'See Feeder & EMT Sizing'
+    : `${feeder.fit.emt.trade} (${feeder.fit.emt.metric}) EMT (${feederDesc})`;
   const subpanelBetter = totalSets >= 5 || totalSlotsUsed >= 12;
   const advisoryBox = document.getElementById('subpanelAdvisoryBox');
   if (totalSets >= 5) {
@@ -817,7 +833,7 @@ function updateAll() {
     document.getElementById('subpanelAdvisoryTitle').textContent =
       `Subpanel Breakpoint Advisory (${totalSets} Sets = ${totalWiresInPipe} Conductors)`;
     document.getElementById('subpanelAdvisoryText').textContent =
-      `Pulling ${totalSets} full branch sets requires ${totalWiresInPipe} conductors in ${minPassingEmt.trade} (${minPassingEmt.metric}) EMT and consumes ${totalSlotsUsed} breaker spaces back at your main electrical room. Instead, pulling a single 5-wire 3-phase feeder (3 Hots + 1 Neutral + 1 Bond, e.g., #6 or #4 AWG T90 in 1" or 1-1/4" EMT) uses only 3 breaker spaces in the main panel and puts a local ${recPanelSpaces}-space 3Ø subpanel right in your workshop.`;
+      `Pulling ${totalSets} full branch sets requires ${totalWiresInPipe} conductors in ${minPassingEmt.trade} (${minPassingEmt.metric}) EMT and consumes ${totalSlotsUsed} breaker spaces back at your main electrical room. Instead, pulling a single 5-wire 3-phase feeder (3 Hots + 1 Neutral + 1 Bond; ${feederEmt}) uses only 3 breaker spaces in the main panel and puts a local ${recPanelSpaces}-space 3Ø subpanel right in your workshop.`;
   } else {
     advisoryBox.classList.add('hidden');
   }
@@ -838,7 +854,7 @@ function updateAll() {
     <tr>
       <td class="py-2.5 px-3 font-medium text-slate-300">EMT Conduit Size</td>
       <td class="py-2.5 px-3 font-mono text-slate-200">${minPassingEmt.trade} (${minPassingEmt.metric}) EMT (#${spec.awg} AWG)</td>
-      <td class="py-2.5 px-3 font-mono text-amber-300">1" (27mm) or 1-1/4" (35mm) EMT (60A–100A feeder)</td>
+      <td class="py-2.5 px-3 font-mono text-amber-300">${escapeHtml(feederEmt)}</td>
     </tr>
     <tr>
       <td class="py-2.5 px-3 font-medium text-slate-300">Main Panel Spaces Used</td>
@@ -848,7 +864,7 @@ function updateAll() {
     <tr>
       <td class="py-2.5 px-3 font-medium text-slate-300">CEC Table 5C Derating</td>
       <td class="py-2.5 px-3 font-mono text-slate-200">${derateInfo.pct}% (${cccCount} CCCs in raceway)</td>
-      <td class="py-2.5 px-3 font-mono text-amber-300">100% (Only 3 CCCs in feeder pipe)</td>
+      <td class="py-2.5 px-3 font-mono text-amber-300">${state.feeder.neutralCcc ? '80% (4 CCCs: neutral counted)' : '100% (Only 3 CCCs in feeder pipe)'}</td>
     </tr>
     <tr>
       <td class="py-2.5 px-3 font-medium text-slate-300">Future Expansion</td>
@@ -861,6 +877,7 @@ function updateAll() {
   renderPermutations();
 
   renderInventory();
+  renderSizing();
 
   // Keep the address bar in step with the configuration so it can be shared
   syncUrlFromState();

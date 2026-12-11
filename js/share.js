@@ -64,7 +64,21 @@ function applyStateFromUrl(search = window.location.search) {
     }
   }
 
-  if (params.get('view') === 'permutations') state.activeView = 'permutations';
+  const view = params.get('view');
+  if (view === 'permutations' || view === 'sizing') state.activeView = view;
+
+  // Feeder sizing inputs: each validated by setFeederField-style rules
+  const f = state.feeder;
+  const famps = parseIntInRange(params.get('famps'), 1, 1000);
+  if (famps !== null && FEEDER_BREAKERS.includes(famps)) f.amps = famps;
+  const flen = parseFloat(params.get('flen'));
+  if (flen > 0 && flen <= 500) f.lengthM = Math.round(flen * 10) / 10;
+  const fload = parseIntInRange(params.get('fload'), 1, 400);
+  if (fload !== null) f.loadA = fload;
+  if (params.get('fterm') === '60' || params.get('fterm') === '75') f.termC = parseInt(params.get('fterm'), 10);
+  const fvd = parseFloat(params.get('fvd'));
+  if ([2, 3, 5].includes(fvd)) f.maxVdPct = fvd;
+  if (params.get('fnccc') === '1') f.neutralCcc = true;
 
   const inv = params.get('inv');
   if (inv) {
@@ -92,7 +106,16 @@ function buildShareParams() {
     if (value !== def) params.set(key, value);
   }
 
-  if (state.activeView === 'permutations') params.set('view', 'permutations');
+  if (state.activeView !== 'planner') params.set('view', state.activeView);
+
+  // Feeder inputs, only where they differ from the defaults
+  const f = state.feeder;
+  if (f.amps !== FEEDER_DEFAULTS.amps) params.set('famps', f.amps);
+  if (f.lengthM !== FEEDER_DEFAULTS.lengthM) params.set('flen', f.lengthM);
+  if (f.loadA !== null) params.set('fload', f.loadA);
+  if (f.termC !== FEEDER_DEFAULTS.termC) params.set('fterm', f.termC);
+  if (f.maxVdPct !== FEEDER_DEFAULTS.maxVdPct) params.set('fvd', f.maxVdPct);
+  if (f.neutralCcc) params.set('fnccc', '1');
 
   const inv = encodeInventory(state.inventory);
   if (inv) params.set('inv', inv);

@@ -37,6 +37,25 @@ circuit, a circuit with the wrong voltage, a circuit that no longer exists after
 lowered a count, or a required load that isn't assigned. Assigned names appear on the
 panel schedule and as tooltips on the conductor map.
 
+## Feeder & EMT sizing
+
+The **Feeder & EMT Sizing** tab has two tools:
+
+- **Subpanel feeder sizing**: pick a 3-pole feeder breaker, the one-way run length, the
+  termination temperature rating and a voltage-drop limit. It gives the copper T90 phase
+  and neutral size, the bonding conductor (sized from conductor ampacity, CEC Table 16
+  method), the minimum EMT, and the voltage drop, upsizing the conductors if the drop is
+  too high. An options table compares every breaker size from 30 A to 225 A for the same
+  run. The chosen feeder also fills in Option B of the subpanel comparison on the planner.
+- **What fits in each EMT size**: the maximum number of conductors of each size per EMT
+  trade size, the largest 3-phase feeder each size can carry, and how many #12 or #10
+  branch sets fit.
+
+All the code-table values (ampacities, areas, bonding thresholds, resistances) are in one
+block at the top of `js/sizing.js` and listed on the page under **Assumptions & Reference
+Data**. The ampacities match NEC Table 310.16 and have not been checked against the CSA
+text of CEC Table 2, so check them against your edition.
+
 ## Sharing a configuration
 
 The full configuration is kept in the page URL, and the address bar updates as you
@@ -60,9 +79,10 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `mwbc` | Multi-wire branch circuits | `1` on, `0` off |
 | `c3p` / `c1p` / `c120` | 208V 3Ø / 208V 1Ø / 120V circuit counts | 0–36 |
 | `emt` | EMT size being previewed, in mm (optional) | `16`, `21`, `27`, `35`, `41`, `53`, `63`, `78` |
-| `view` | Open on the explorer tab (optional) | `permutations` |
+| `view` | Open on another tab (optional) | `permutations`, `sizing` |
 | `min3p`, `min1p`, `min120`, `pack`, `sort` | Explorer filters (optional, only when changed) | as in the dropdowns |
 | `inv` | Load inventory (optional), compactly encoded | written by the app |
+| `famps`, `flen`, `fload`, `fterm`, `fvd`, `fnccc` | Feeder breaker (A), run (m), load (A), termination (°C), max voltage drop (%), neutral counted (`1`); only when changed | as in the sizing inputs |
 
 Unknown or out-of-range values are ignored and the defaults are used instead.
 
@@ -82,9 +102,13 @@ repository is private (private-repo Pages needs a paid GitHub plan).
 index.html          Page markup (Tailwind CSS via CDN)
 js/calculator.js    CEC tables and all calculation / rendering logic
 js/inventory.js     Load inventory: editing, assignment checks, link encoding
+js/sizing.js        Feeder sizing and EMT capacity, with the code-table data
 js/share.js         Reads and writes the configuration in the URL; Copy Share Link
 js/main.js          Startup: restore from the URL, then render
 ```
+
+When you change any file in `js/`, bump the `?v=` number on the `<script>` tags in
+`index.html` so browsers fetch the new code rather than a cached copy.
 
 The page loads Tailwind CSS and Google Fonts from CDNs, so it needs an internet connection
 to look right.

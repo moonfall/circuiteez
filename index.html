@@ -60,7 +60,7 @@
     </div>
     <!-- Prominent Top View Switcher Tab Bar -->
     <div class="max-w-7xl mx-auto px-4 sm:px-6 pb-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/70 pt-2.5">
-      <div class="flex items-center gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
         <button type="button" id="tabBtnPlanner" onclick="switchView('planner')"
           class="px-3.5 py-1.5 rounded-xl text-xs font-bold border transition bg-amber-500 text-slate-950 border-amber-400">
           Planner &amp; Panelboard
@@ -69,6 +69,10 @@
           class="px-3.5 py-1.5 rounded-xl text-xs font-bold border transition bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60 flex items-center gap-2">
           <span>Circuit Permutations Explorer</span>
           <span id="tabPermCountBadge" class="px-1.5 py-0.5 text-[10px] font-mono rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">0</span>
+        </button>
+        <button type="button" id="tabBtnSizing" onclick="switchView('sizing')"
+          class="px-3.5 py-1.5 rounded-xl text-xs font-bold border transition bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60">
+          Feeder &amp; EMT Sizing
         </button>
       </div>
       <button type="button" onclick="jumpToPermutations()" class="text-xs font-mono text-amber-300 hover:text-amber-200 underline underline-offset-4">
@@ -478,6 +482,126 @@
       </div>
     </section>
 
+    <!-- Feeder & EMT Sizing (own tab) -->
+    <section id="sizingSection" class="hidden space-y-6">
+      <!-- Subpanel feeder sizer -->
+      <div class="bg-slate-900 border-2 border-amber-500/40 rounded-2xl p-5 shadow-xl space-y-4">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 text-[10px] font-mono font-bold rounded bg-amber-500 text-slate-950">FEEDER</span>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-300">Subpanel Feeder Sizing (120/208V 3Ø, Copper T90)</h2>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">
+            Conductors, bond and EMT for a 5-wire feeder (3 hots + neutral + bond) to a workshop subpanel. Pick a row in the options table to compare.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs">
+          <div>
+            <label for="feederAmps" class="block text-[11px] font-mono text-slate-400 mb-1">Feeder breaker</label>
+            <select id="feederAmps" onchange="setFeederField('amps', this.value)" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono text-xs"></select>
+          </div>
+          <div>
+            <label for="feederLength" class="block text-[11px] font-mono text-slate-400 mb-1">One-way run (m)</label>
+            <input id="feederLength" type="number" min="1" max="500" step="1" onchange="setFeederField('lengthM', this.value)" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono text-xs" />
+          </div>
+          <div>
+            <label for="feederLoad" class="block text-[11px] font-mono text-slate-400 mb-1">Load for V-drop (A)</label>
+            <input id="feederLoad" type="number" min="1" max="400" step="1" onchange="setFeederField('loadA', this.value)" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono text-xs" />
+          </div>
+          <div>
+            <label for="feederTerm" class="block text-[11px] font-mono text-slate-400 mb-1">Termination rating</label>
+            <select id="feederTerm" onchange="setFeederField('termC', this.value)" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono text-xs">
+              <option value="75">75 °C (marked lugs)</option>
+              <option value="60">60 °C (unmarked)</option>
+            </select>
+          </div>
+          <div>
+            <label for="feederMaxVd" class="block text-[11px] font-mono text-slate-400 mb-1">Max voltage drop</label>
+            <select id="feederMaxVd" onchange="setFeederField('maxVdPct', this.value)" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono text-xs">
+              <option value="2">2%</option>
+              <option value="3">3% (CEC feeder)</option>
+              <option value="5">5% (total)</option>
+            </select>
+          </div>
+          <label class="flex items-start gap-2 text-[11px] font-mono text-slate-300 pt-5 cursor-pointer">
+            <input id="feederNeutralCcc" type="checkbox" onchange="setFeederField('neutralCcc', this.checked)" class="mt-0.5 accent-amber-500" />
+            <span>Count neutral as current-carrying (non-linear loads)</span>
+          </label>
+        </div>
+
+        <div id="feederResult"></div>
+
+        <div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-2">Options by feeder size</h3>
+          <div class="overflow-x-auto rounded-xl border border-slate-800">
+            <table class="w-full text-left border-collapse text-xs font-mono">
+              <thead class="bg-slate-950 border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                <tr>
+                  <th class="py-2.5 px-3">Breaker</th>
+                  <th class="py-2.5 px-3">Phases &amp; neutral</th>
+                  <th class="py-2.5 px-3">Bond</th>
+                  <th class="py-2.5 px-3">Min EMT</th>
+                  <th class="py-2.5 px-3">Fill</th>
+                  <th class="py-2.5 px-3">Voltage drop</th>
+                </tr>
+              </thead>
+              <tbody id="feederOptionsBody" class="divide-y divide-slate-800/70 bg-slate-900/60"></tbody>
+            </table>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-1.5">Voltage drop per row uses 80% of that row's breaker, or your load if you entered one, over the same run length.</p>
+        </div>
+      </div>
+
+      <!-- EMT capacity matrix -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 text-[10px] font-mono font-bold rounded bg-emerald-500 text-slate-950">EMT</span>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400">What Fits in Each EMT Size</h2>
+          </div>
+          <p class="text-xs text-slate-400 mt-1">
+            Maximum conductors of one size per EMT trade size (CEC Table 8: 53% for 1, 31% for 2, 40% for 3+ conductors), plus the largest feeder and the most branch sets each size can carry.
+          </p>
+        </div>
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left border-collapse text-xs font-mono">
+            <thead id="emtCapacityHead" class="bg-slate-950 border-b border-slate-800 text-[11px] uppercase text-slate-400"></thead>
+            <tbody id="emtCapacityBody" class="divide-y divide-slate-800/70 bg-slate-900/60"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Assumptions & reference data -->
+      <details class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg text-xs text-slate-300">
+        <summary class="cursor-pointer font-bold uppercase tracking-wider text-amber-400 text-sm">Assumptions &amp; Reference Data</summary>
+        <ul class="list-disc pl-5 space-y-1.5 mt-3 text-slate-300">
+          <li><strong>Planning aid only.</strong> Confirm every value against the CEC edition adopted in your province and your inspection authority.</li>
+          <li>Copper conductors with T90 Nylon insulation, 30 °C ambient, in EMT. Aluminum and RW90 (larger insulation) are not covered.</li>
+          <li>Ampacity: the phase conductor must carry the breaker rating at the chosen termination column (CEC Rule 4-006; 60 °C applies to unmarked equipment up to 100 A), and its 90 °C ampacity after any Table 5C correction.</li>
+          <li>Ampacity values match NEC Table 310.16, which recent CEC Table 2 copper values follow; they have not been checked against the CSA text.</li>
+          <li>Neutral is full size. Bond is sized from the ampacity of the phase conductor (CEC Table 16 method), so upsizing for voltage drop also upsizes the bond.</li>
+          <li>Voltage drop is estimated from DC resistance at 75 °C: √3 × I × R × L ÷ 208 V. Without a load entered, it uses 80% of the breaker rating.</li>
+          <li>The breaker must not exceed the conductor ampacity; the "next size up" allowance is not applied.</li>
+        </ul>
+        <div class="overflow-x-auto rounded-xl border border-slate-800 mt-4 max-w-2xl">
+          <table class="w-full border-collapse text-xs font-mono">
+            <thead class="bg-slate-950 border-b border-slate-800 text-[11px] uppercase text-slate-400">
+              <tr>
+                <th class="py-2 px-3 text-left">Copper</th>
+                <th class="py-2 px-3 text-right">60 °C A</th>
+                <th class="py-2 px-3 text-right">75 °C A</th>
+                <th class="py-2 px-3 text-right">90 °C A</th>
+                <th class="py-2 px-3 text-right">Area mm²</th>
+                <th class="py-2 px-3 text-right">Ω/km</th>
+              </tr>
+            </thead>
+            <tbody id="ampacityRefBody" class="divide-y divide-slate-800/70"></tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+
     <!-- 4. Visual Conductor Bundle & Phase Allocation Map -->
     <section id="conductorMapSection" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -548,9 +672,10 @@
       class="hidden mt-2 w-[80vw] max-w-xl rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-slate-200" />
   </div>
 
-  <script src="js/calculator.js"></script>
-  <script src="js/inventory.js"></script>
-  <script src="js/share.js"></script>
-  <script src="js/main.js"></script>
+  <script src="js/sizing.js?v=4"></script>
+  <script src="js/calculator.js?v=4"></script>
+  <script src="js/inventory.js?v=4"></script>
+  <script src="js/share.js?v=4"></script>
+  <script src="js/main.js?v=4"></script>
 </body>
 </html>
