@@ -42,7 +42,7 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `c3p` / `c1p` / `c120` | 208V 3Ø / 208V 1Ø / 120V circuit counts | 0–36 |
 | `emt` | EMT size being previewed, in mm (optional) | `16`, `21`, `27`, `35`, `41`, `53`, `63`, `78` |
 | `view` | Open on the explorer tab (optional) | `permutations` |
-| `min3p`, `min120`, `pack`, `sort` | Explorer filters (optional, only when changed) | as in the dropdowns |
+| `min3p`, `min1p`, `min120`, `pack`, `sort` | Explorer filters (optional, only when changed) | as in the dropdowns |
 
 Unknown or out-of-range values are ignored and the defaults are used instead.
 

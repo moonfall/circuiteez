@@ -84,6 +84,7 @@ function renderPermutations() {
   const availHots = state.sets * 3;
   const availNeutrals = state.sets;
   const min3p = parseInt(document.getElementById('permFilterMin3P').value, 10) || 0;
+  const min1p = parseInt(document.getElementById('permFilterMin1P').value, 10) || 0;
   const min120 = parseInt(document.getElementById('permFilterMin120').value, 10) || 0;
   const packedMode = document.getElementById('permPackedMode').value;
   const sortBy = document.getElementById('permSortBy').value;
@@ -128,6 +129,7 @@ function renderPermutations() {
   let filtered = allValid.filter(p => {
     if (packedMode === 'max' && !p.isMaxPacked) return false;
     if (p.c3p < min3p) return false;
+    if (p.c1p < min1p) return false;
     if (p.c120 < min120) return false;
     return true;
   });

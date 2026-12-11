@@ -16,6 +16,7 @@ const SHARE_LIMITS = {
 // Permutation-explorer controls: [URL key, <select> id, default value]
 const SHARE_SELECTS = [
   ['min3p', 'permFilterMin3P', '0'],
+  ['min1p', 'permFilterMin1P', '0'],
   ['min120', 'permFilterMin120', '0'],
   ['pack', 'permPackedMode', 'max'],
   ['sort', 'permSortBy', 'fill']

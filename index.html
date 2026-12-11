@@ -369,7 +369,7 @@
       </div>
 
       <!-- Filter & Sort Controls -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs">
         <div>
           <label for="permFilterMin3P" class="block text-[11px] font-mono text-slate-400 mb-1">Min 208V 3-Phase Circuits</label>
           <select id="permFilterMin3P" onchange="onPermFilterChange()" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono">
@@ -378,6 +378,17 @@
             <option value="2">At least 2× 3Ø</option>
             <option value="3">At least 3× 3Ø</option>
             <option value="4">At least 4× 3Ø</option>
+          </select>
+        </div>
+        <div>
+          <label for="permFilterMin1P" class="block text-[11px] font-mono text-slate-400 mb-1">Min 208V 1-Phase Circuits</label>
+          <select id="permFilterMin1P" onchange="onPermFilterChange()" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono">
+            <option value="0">Any (0+ 1Ø)</option>
+            <option value="1">At least 1× 1Ø</option>
+            <option value="2">At least 2× 1Ø</option>
+            <option value="3">At least 3× 1Ø</option>
+            <option value="4">At least 4× 1Ø</option>
+            <option value="6">At least 6× 1Ø</option>
           </select>
         </div>
         <div>
