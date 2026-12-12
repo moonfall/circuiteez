@@ -5,5 +5,7 @@ if (!applyStateFromUrl()) {
   if (last) applyStateFromUrl(last);
 }
 renderSetPresetButtons();
+initPermutationCharts();
+initFrontierChart();
 if (state.activeView !== 'planner') switchView(state.activeView);
 updateAll();

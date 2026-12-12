@@ -21,6 +21,23 @@ Then open <http://localhost:8000>.
 You can also double-click `index.html` to open it straight from disk. Everything works
 that way except sharing: a `file://` link only works on your own computer.
 
+## Full-combinations chart and combination maps
+
+The Permutations Explorer opens with a single line chart of the **full** mixes (where no
+other circuit fits): one line per number of 208V 3Ø circuits, plotting 208V 1Ø circuits
+across against 120V circuits up. Each line runs from top-left to bottom-right, and each
+extra 3Ø circuit gives a lower line. Hover near a point for details (the line highlights)
+and click to load that mix. The current plan is ringed and labelled, including whether it
+is full.
+
+Below it, **Show grids of every combination** opens one small grid per number of 208V 3Ø
+circuits, including mixes that aren't full. In each,
+208V 1Ø circuits run across and 120V circuits run up, on the same scale in every panel.
+A filled square is a mix that fits the current conductor pull, shaded by how much of
+the bundle it uses; a dot marks a full mix (nothing else fits) and a white ring marks
+the current plan. Hover a square for details and click it to load that mix. Squares
+outside the minimum filters are faded; the table below lists the same combinations.
+
 ## Load inventory
 
 The **Load Inventory & Circuit Assignments** section lists your tools, outlets and
@@ -103,6 +120,7 @@ index.html          Page markup (Tailwind CSS via CDN)
 js/calculator.js    CEC tables and all calculation / rendering logic
 js/inventory.js     Load inventory: editing, assignment checks, link encoding
 js/sizing.js        Feeder sizing and EMT capacity, with the code-table data
+js/permcharts.js    Combination maps in the Permutations Explorer
 js/share.js         Reads and writes the configuration in the URL; Copy Share Link
 js/main.js          Startup: restore from the URL, then render
 ```

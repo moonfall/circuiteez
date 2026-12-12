@@ -21,6 +21,14 @@
       }
     };
   </script>
+  <style>
+    .perm-axis text { fill: #94a3b8; font: 9px 'JetBrains Mono', monospace; }
+    .perm-axis .perm-axis-title { fill: #64748b; font-size: 9px; }
+    #permFrontierSvg text { font-size: 10px; }
+    #permFrontierSvg .perm-axis-title { font-size: 10px; }
+    #permFrontierSvg .frontier-label { fill: #cbd5e1; font-size: 10px; font-weight: 600; }
+    #permFrontierSvg .frontier-current { fill: #ffffff; font-size: 10px; font-weight: 700; paint-order: stroke; stroke: #020617; stroke-width: 3px; }
+  </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-amber-500/30 selection:text-amber-200">
   <!-- Header -->
@@ -463,6 +471,49 @@
         </div>
       </div>
 
+      <!-- Full combinations: one line per 208V 3Ø count -->
+      <div class="space-y-2.5">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Full Combinations by 208V 3Ø Count</h3>
+          <div id="permFrontierLegend" class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] font-mono text-slate-300" aria-label="Chart legend"></div>
+        </div>
+        <div id="permFrontier" class="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden"></div>
+        <p class="text-[11px] text-slate-500">Each line joins the full mixes (nothing else fits) for one 208V 3Ø count. Hover near a point for details and click to load it into the planner. Faded points are outside the minimum filters.</p>
+      </div>
+
+      <!-- Permutation maps: one grid per 208V 3Ø count (every mix, not just full ones) -->
+      <details class="group">
+        <summary class="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-slate-200">Show grids of every combination by 208V 3Ø count</summary>
+      <div class="space-y-2.5 mt-3">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Combination Maps by 208V 3Ø Count</h3>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-slate-400" aria-label="Map legend">
+            <span class="flex items-center gap-1.5">
+              <span>Conductors used 0%</span>
+              <span class="inline-block w-24 h-2.5 rounded-sm" style="background: linear-gradient(90deg, #92400e, #b45309, #d97706, #f59e0b, #fbbf24)"></span>
+              <span>100%</span>
+            </span>
+            <span class="flex items-center gap-1.5">
+              <svg width="12" height="12" aria-hidden="true"><rect x="0" y="0" width="12" height="12" rx="2" fill="#f59e0b" /><circle cx="6" cy="6" r="2.2" fill="#020617" stroke="#fef3c7" stroke-width="0.8" /></svg>
+              Full (nothing else fits)
+            </span>
+            <span class="flex items-center gap-1.5">
+              <svg width="12" height="12" aria-hidden="true"><rect x="0.75" y="0.75" width="10.5" height="10.5" rx="2.5" fill="#d97706" stroke="#ffffff" stroke-width="1.5" /></svg>
+              Current plan
+            </span>
+            <span class="flex items-center gap-1.5">
+              <svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="1.2" fill="#334155" /></svg>
+              Doesn't fit
+            </span>
+          </div>
+        </div>
+        <div id="permChartsGrid" class="flex flex-wrap gap-3"></div>
+        <p class="text-[11px] text-slate-500">Hover a square for details and click to load it into the planner. Faded squares and panels are outside the minimum filters. The table below lists the same combinations.</p>
+      </div>
+      </details>
+      <div id="permChartTooltip" role="tooltip"
+        class="hidden fixed z-50 pointer-events-none max-w-xs px-3 py-2 rounded-lg bg-slate-900/95 border border-slate-600 shadow-2xl text-[11px] font-mono leading-relaxed space-y-0.5"></div>
+
       <!-- Permutations Table -->
       <div class="overflow-x-auto rounded-xl border border-slate-800 max-h-96 overflow-y-auto">
         <table class="w-full text-left border-collapse text-xs">
@@ -672,10 +723,11 @@
       class="hidden mt-2 w-[80vw] max-w-xl rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-slate-200" />
   </div>
 
-  <script src="js/sizing.js?v=4"></script>
-  <script src="js/calculator.js?v=4"></script>
-  <script src="js/inventory.js?v=4"></script>
-  <script src="js/share.js?v=4"></script>
-  <script src="js/main.js?v=4"></script>
+  <script src="js/sizing.js?v=7"></script>
+  <script src="js/calculator.js?v=7"></script>
+  <script src="js/permcharts.js?v=7"></script>
+  <script src="js/inventory.js?v=7"></script>
+  <script src="js/share.js?v=7"></script>
+  <script src="js/main.js?v=7"></script>
 </body>
 </html>

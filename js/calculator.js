@@ -65,6 +65,7 @@ function switchView(view) {
   for (const id of ALL_VIEW_SECTIONS) {
     document.getElementById(id).classList.toggle('hidden', !VIEWS[view].sections.includes(id));
   }
+  refreshFrontierChart();
   syncUrlFromState();
 }
 
@@ -135,6 +136,9 @@ function renderPermutations() {
   const maxPackedCount = allValid.filter(p => p.isMaxPacked).length;
   document.getElementById('tabPermCountBadge').textContent = `${maxPackedCount}`;
   document.getElementById('inlinePermCountBadge').textContent = `${maxPackedCount} Max Combos →`;
+
+  renderPermutationCharts(allValid, { min3p, min1p, min120 });
+  renderFrontierChart(allValid, { min3p, min1p, min120 });
 
   let filtered = allValid.filter(p => {
     if (packedMode === 'max' && !p.isMaxPacked) return false;
