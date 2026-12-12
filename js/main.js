@@ -7,5 +7,10 @@ if (!applyStateFromUrl()) {
 renderSetPresetButtons();
 initPermutationCharts();
 initFrontierChart();
-if (state.activeView !== 'planner') switchView(state.activeView);
+switchView(state.activeView);
 updateAll();
+if (state.scrollTo) {
+  const target = state.scrollTo;
+  state.scrollTo = null;
+  requestAnimationFrame(() => scrollToSection(target));
+}

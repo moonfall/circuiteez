@@ -1,8 +1,22 @@
 # Circuiteez: 3-Phase Workshop Circuit Planner
 
 A browser-based planner for running 120/208V 3-phase circuits to a workshop under the
-Canadian Electrical Code (CEC). It sizes conductor sets, EMT fill (Tables 8 / 9G),
-Table 5C derating, panelboard slots, and lists every circuit mix that fits a given pull.
+Canadian Electrical Code (CEC). Start from the loads you want to run, get the circuits
+they need, then compare pulling those branch circuits from the main panel against
+feeding a subpanel in the workshop: conductor sets, EMT fill (Tables 8 / 9G), Table 5C
+derating, voltage drop, panelboard spaces and feeder sizing.
+
+## How it's organised
+
+The page is three steps, one tab each:
+
+1. **Loads & Circuits**: the load inventory, what those loads need, the circuit mix,
+   the panel schedule, and every mix that fits your conductor sets (charts and table).
+2. **Pull vs Subpanel**: the side-by-side comparison and verdict, then Option A (pull
+   branch circuits: sets and wire, EMT size and cross-section, conductor map) and
+   Option B (feeder size, bond and EMT for a subpanel). The run length at the top is
+   shared by both options. The tab shows the current verdict.
+3. **Reference**: what fits in each EMT size, and the assumptions and code-table data.
 
 It's a static site: plain HTML and JavaScript with no build step and no dependencies to install.
 
@@ -21,26 +35,27 @@ Then open <http://localhost:8000>.
 You can also double-click `index.html` to open it straight from disk. Everything works
 that way except sharing: a `file://` link only works on your own computer.
 
-## Full-combinations chart and combination maps
+## Mixes that fit: chart and maps
 
-The Permutations Explorer opens with a single line chart of the **full** mixes (where no
+Section 4 of step 1, **Mixes That Fit Your Conductor Sets**, opens with a single line chart of the **full** mixes (where no
 other circuit fits): one line per number of 208V 3Ø circuits, plotting 208V 1Ø circuits
 across against 120V circuits up. Each line runs from top-left to bottom-right, and each
 extra 3Ø circuit gives a lower line. Hover near a point for details (the line highlights)
-and click to load that mix. The current plan is ringed and labelled, including whether it
-is full.
+and click to make it your circuit mix. The current plan is ringed and labelled, including whether it
+is full. Parts of a line that fall outside the minimum 3Ø / 1Ø / 120V filters are
+greyed out, split exactly where a line crosses a minimum.
 
 Below it, **Show grids of every combination** opens one small grid per number of 208V 3Ø
 circuits, including mixes that aren't full. In each,
 208V 1Ø circuits run across and 120V circuits run up, on the same scale in every panel.
 A filled square is a mix that fits the current conductor pull, shaded by how much of
 the bundle it uses; a dot marks a full mix (nothing else fits) and a white ring marks
-the current plan. Hover a square for details and click it to load that mix. Squares
+the current plan. Hover a square for details and click it to use that mix. Squares
 outside the minimum filters are faded; the table below lists the same combinations.
 
 ## Load inventory
 
-The **Load Inventory & Circuit Assignments** section lists your tools, outlets and
+The **Load Inventory** is the starting point. It lists your tools, outlets and
 equipment. For each load you can set:
 
 - **Now / Later**: the voltage it needs today, and optionally after an upgrade
@@ -49,27 +64,45 @@ equipment. For each load you can set:
 - **Circuit use**: dedicated (its own circuit) or shareable with other shareable loads
 - **Assigned to**: one of the circuits from the circuit mix, e.g. `120V #3`
 
-Assignment is manual. The status column flags problems: a dedicated load sharing a
+Above the table, **What these loads need** works out the circuits: one per dedicated
+load, plus one shared circuit per voltage for the shareable loads (add more if they'll
+run at the same time). Switch between **Now** and **Later** voltages, and choose whether
+optional loads count. It also shows the breaker spaces and the fewest conductor sets
+that carry that mix as branch pulls. From there you can:
+
+- **Set circuit mix to this**: makes the circuit mix exactly what the loads need,
+  adding conductor sets if the current number can't carry it
+- **Find mixes with at least this**: fills in the explorer minimums and jumps to it
+- **Assign unassigned loads**: puts each unassigned load on a free circuit of the right
+  voltage (dedicated loads on an empty circuit, shareable loads with other shareable loads)
+
+The circuit counters show how they compare with what the loads need. You can still set
+the mix by hand, use an example mix, or assign loads yourself. The status column flags problems: a dedicated load sharing a
 circuit, a circuit with the wrong voltage, a circuit that no longer exists after you
 lowered a count, or a required load that isn't assigned. Assigned names appear on the
 panel schedule and as tooltips on the conductor map.
 
-## Feeder & EMT sizing
+## Pull vs subpanel, and feeder sizing
 
-The **Feeder & EMT Sizing** tab has two tools:
+Step 2 starts with the comparison. A subpanel is recommended when any of these hold:
+5 or more conductor sets, 12 or more breaker spaces, or branch-circuit voltage drop over
+3% for a circuit type in the mix (estimated at 80% of the usual breaker for the wire
+size, over the shared run length). The same rule drives the advisory, the verdict and
+the badge on the tab.
 
-- **Subpanel feeder sizing**: pick a 3-pole feeder breaker, the one-way run length, the
+- **Option B, feeder size**: pick a 3-pole feeder breaker, the one-way run length, the
   termination temperature rating and a voltage-drop limit. It gives the copper T90 phase
   and neutral size, the bonding conductor (sized from conductor ampacity, CEC Table 16
   method), the minimum EMT, and the voltage drop, upsizing the conductors if the drop is
   too high. An options table compares every breaker size from 30 A to 225 A for the same
-  run. The chosen feeder also fills in Option B of the subpanel comparison on the planner.
-- **What fits in each EMT size**: the maximum number of conductors of each size per EMT
-  trade size, the largest 3-phase feeder each size can carry, and how many #12 or #10
-  branch sets fit.
+  run. The chosen feeder fills in Option B of the comparison.
+
+On step 3, **What fits in each EMT size** gives the maximum number of conductors of each size per EMT
+trade size, the largest 3-phase feeder each size can carry, and how many #12 or #10
+branch sets fit.
 
 All the code-table values (ampacities, areas, bonding thresholds, resistances) are in one
-block at the top of `js/sizing.js` and listed on the page under **Assumptions & Reference
+block at the top of `js/sizing.js` and listed on step 3 under **Assumptions & Reference
 Data**. The ampacities match NEC Table 310.16 and have not been checked against the CSA
 text of CEC Table 2, so check them against your edition.
 
@@ -78,7 +111,7 @@ text of CEC Table 2, so check them against your edition.
 The full configuration is kept in the page URL, and the address bar updates as you
 change things. To share, click **Copy Share Link** in the header (or copy the address bar)
 and send the link. Opening it loads the same sets, wire gauge, MWBC setting, circuit mix,
-EMT preview, Permutations Explorer filters, and load inventory.
+EMT preview, explorer settings, load inventory and feeder inputs, on the same step.
 
 Your last configuration is also saved in your browser, so opening the plain site
 address picks up where you left off. A shared link always takes priority.
@@ -96,12 +129,16 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `mwbc` | Multi-wire branch circuits | `1` on, `0` off |
 | `c3p` / `c1p` / `c120` | 208V 3Ø / 208V 1Ø / 120V circuit counts | 0–36 |
 | `emt` | EMT size being previewed, in mm (optional) | `16`, `21`, `27`, `35`, `41`, `53`, `63`, `78` |
-| `view` | Open on another tab (optional) | `permutations`, `sizing` |
-| `min3p`, `min1p`, `min120`, `pack`, `sort` | Explorer filters (optional, only when changed) | as in the dropdowns |
+| `view` | Open on another step (optional) | `pull`, `reference` |
+| `plan`, `opt` | Plan for later voltages (`plan=later`); leave out optional loads (`opt=0`) | optional |
+| `min3p`, `min1p`, `min120` | Explorer minimums (optional, only when above 0) | 0–36 |
+| `pack`, `sort` | Explorer display and table sort (optional, only when changed) | as in the dropdowns |
 | `inv` | Load inventory (optional), compactly encoded | written by the app |
 | `famps`, `flen`, `fload`, `fterm`, `fvd`, `fnccc` | Feeder breaker (A), run (m), load (A), termination (°C), max voltage drop (%), neutral counted (`1`); only when changed | as in the sizing inputs |
 
-Unknown or out-of-range values are ignored and the defaults are used instead.
+Unknown or out-of-range values are ignored and the defaults are used instead. Links
+from before the three-step layout still work: `view=permutations` opens step 1 at the
+explorer, and `view=sizing` opens step 2 at the feeder.
 
 ## Publish on GitHub Pages
 
@@ -118,9 +155,9 @@ repository is private (private-repo Pages needs a paid GitHub plan).
 ```
 index.html          Page markup (Tailwind CSS via CDN)
 js/calculator.js    CEC tables and all calculation / rendering logic
-js/inventory.js     Load inventory: editing, assignment checks, link encoding
+js/inventory.js     Load inventory: editing, circuit needs, auto-assign, checks, link encoding
 js/sizing.js        Feeder sizing and EMT capacity, with the code-table data
-js/permcharts.js    Combination maps in the Permutations Explorer
+js/permcharts.js    Line chart and combination maps for the mixes that fit
 js/share.js         Reads and writes the configuration in the URL; Copy Share Link
 js/main.js          Startup: restore from the URL, then render
 ```

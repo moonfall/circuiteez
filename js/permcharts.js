@@ -144,7 +144,7 @@ function describePermCell(c3p, c1p, c120) {
   const isCurrent = c3p === state.circuits.c208_3p && c1p === state.circuits.c208_1p && c120 === state.circuits.c120;
   if (isCurrent) lines.push('Current plan');
   if (!ctx.passesFilters(p)) lines.push('Outside the minimum filters');
-  lines.push('Click to load into the planner');
+  lines.push('Click to make this your circuit mix');
   return { title, lines };
 }
 
@@ -216,6 +216,28 @@ function initPermutationCharts() {
 // together, so each line is also named at its start, in the legend and on hover.
 const FRONTIER_RAMP = ['#a85a0c', '#cc7a10', '#eb9a1e', '#f9b84a', '#fdd38a'];
 const FRONTIER_SURFACE = '#020617';
+const FRONTIER_GREY = '#475569'; // parts of a line outside the minimum filters
+
+// Portion [t0, t1] of the segment a→b (t from 0 to 1) that meets the 1Ø and
+// 120V minimums, or null if none of it does. Along a line the 3Ø count is
+// fixed, 1Ø circuits rise and 120V circuits fall, so the passing part is one
+// unbroken stretch.
+function passingSpan(a, b, filters) {
+  let t0 = 0;
+  let t1 = 1;
+  const limit = (from, to, min) => {
+    if (from === to) {
+      if (from < min) t1 = -1; // whole segment fails
+      return;
+    }
+    const t = (min - from) / (to - from);
+    if (to > from) t0 = Math.max(t0, t); // rising: passes once past t
+    else t1 = Math.min(t1, t);           // falling: passes until t
+  };
+  limit(a.c1p, b.c1p, filters.min1p);
+  limit(a.c120, b.c120, filters.min120);
+  return t0 < t1 ? [t0, t1] : null;
+}
 const frontierState = { points: [], last: null, highlighted: null };
 
 function frontierColor(index, count) {
@@ -272,13 +294,26 @@ function renderFrontierChart(allValid, filters) {
     const outside = c3p < filters.min3p;
     if (pts.length === 0) continue;
 
+    // Whole line in grey, then the parts that meet every minimum in colour on
+    // top, split exactly where a segment crosses a minimum.
     const path = pts.map((p, i) => `${i ? 'L' : 'M'}${sx(p.c1p).toFixed(1)},${sy(p.c120).toFixed(1)}`).join(' ');
-    let marks = `<path d="${path}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />`;
+    let marks = `<path d="${path}" fill="none" stroke="${FRONTIER_GREY}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />`;
+    if (!outside) {
+      for (let i = 1; i < pts.length; i++) {
+        const span = passingSpan(pts[i - 1], pts[i], filters);
+        if (!span) continue;
+        const [t0, t1] = span;
+        const at = (t, key) => pts[i - 1][key] + (pts[i][key] - pts[i - 1][key]) * t;
+        marks += `<line x1="${sx(at(t0, 'c1p')).toFixed(1)}" y1="${sy(at(t0, 'c120')).toFixed(1)}"
+          x2="${sx(at(t1, 'c1p')).toFixed(1)}" y2="${sy(at(t1, 'c120')).toFixed(1)}"
+          stroke="${color}" stroke-width="2" stroke-linecap="round" />`;
+      }
+    }
     for (const p of pts) {
       const x = sx(p.c1p);
       const y = sy(p.c120);
-      const faded = !ctx.passesFilters(p);
-      marks += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="${color}" stroke="${FRONTIER_SURFACE}" stroke-width="2" opacity="${faded ? 0.3 : 1}" />`;
+      const greyed = outside || !ctx.passesFilters(p);
+      marks += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="${greyed ? FRONTIER_GREY : color}" stroke="${FRONTIER_SURFACE}" stroke-width="2" />`;
       points.push({ x, y, p });
     }
 
@@ -291,10 +326,10 @@ function renderFrontierChart(allValid, filters) {
       placedLabels.push({ x: lx, y: ly });
     }
 
-    seriesSvg += `<g data-series="${c3p}" opacity="${outside ? 0.25 : 1}" data-base-opacity="${outside ? 0.25 : 1}">${marks}</g>`;
+    seriesSvg += `<g data-series="${c3p}" opacity="1" data-base-opacity="1">${marks}</g>`;
     legendHtml += `
-      <span data-legend-series="${c3p}" class="flex items-center gap-1.5 cursor-default ${outside ? 'opacity-40' : ''}">
-        <svg width="16" height="6" aria-hidden="true"><line x1="1" y1="3" x2="15" y2="3" stroke="${color}" stroke-width="2" stroke-linecap="round" /></svg>
+      <span data-legend-series="${c3p}" class="flex items-center gap-1.5 cursor-default ${outside ? 'text-slate-500' : ''}">
+        <svg width="16" height="6" aria-hidden="true"><line x1="1" y1="3" x2="15" y2="3" stroke="${outside ? FRONTIER_GREY : color}" stroke-width="2" stroke-linecap="round" /></svg>
         <span>${c3p}× 3Ø</span><span class="text-slate-500">(${pts.length})</span>
       </span>`;
   }

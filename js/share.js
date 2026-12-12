@@ -14,14 +14,21 @@ const SHARE_LIMITS = {
   maxCircuits: 36 // 12 sets × 3 hots: no mix can need more than this
 };
 
-// Permutation-explorer controls: [URL key, <select> id, default value]
+// Explorer minimums: [URL key, <input> id]; whole numbers 0–36, default 0
+const SHARE_MIN_INPUTS = [
+  ['min3p', 'permFilterMin3P'],
+  ['min1p', 'permFilterMin1P'],
+  ['min120', 'permFilterMin120']
+];
+
+// Explorer drop-downs: [URL key, <select> id, default value]
 const SHARE_SELECTS = [
-  ['min3p', 'permFilterMin3P', '0'],
-  ['min1p', 'permFilterMin1P', '0'],
-  ['min120', 'permFilterMin120', '0'],
   ['pack', 'permPackedMode', 'max'],
   ['sort', 'permSortBy', 'fill']
 ];
+
+// Tab names from before the three-step layout still open the right place
+const LEGACY_VIEWS = { planner: 'circuits', permutations: 'circuits', sizing: 'pull' };
 
 function parseIntInRange(raw, min, max) {
   if (raw === null || !/^\d+$/.test(raw)) return null;
@@ -56,6 +63,11 @@ function applyStateFromUrl(search = window.location.search) {
   const emt = EMT_SIZES.find(e => emtMetricCode(e) === params.get('emt'));
   state.selectedEmtTrade = emt ? emt.trade : null;
 
+  for (const [key, id] of SHARE_MIN_INPUTS) {
+    const n = parseIntInRange(params.get(key), 0, SHARE_LIMITS.maxCircuits);
+    if (n !== null) document.getElementById(id).value = n;
+  }
+
   for (const [key, id] of SHARE_SELECTS) {
     const value = params.get(key);
     const select = document.getElementById(id);
@@ -65,7 +77,13 @@ function applyStateFromUrl(search = window.location.search) {
   }
 
   const view = params.get('view');
-  if (view === 'permutations' || view === 'sizing') state.activeView = view;
+  if (VIEWS[view]) state.activeView = view;
+  else if (LEGACY_VIEWS[view]) state.activeView = LEGACY_VIEWS[view];
+  // Old explorer links land on step 1 scrolled to the explorer
+  state.scrollTo = view === 'permutations' ? 'permutationsSection' : view === 'sizing' ? 'feederSection' : null;
+
+  if (params.get('plan') === 'later') state.planFor = 'later';
+  if (params.get('opt') === '0') state.includeOptional = false;
 
   // Feeder sizing inputs: each validated by setFeederField-style rules
   const f = state.feeder;
@@ -101,12 +119,18 @@ function buildShareParams() {
   if (emt) params.set('emt', emtMetricCode(emt));
 
   // Only record explorer settings that differ from the defaults, to keep links short
+  for (const [key, id] of SHARE_MIN_INPUTS) {
+    const n = readMinFilter(id);
+    if (n > 0) params.set(key, n);
+  }
   for (const [key, id, def] of SHARE_SELECTS) {
     const value = document.getElementById(id).value;
     if (value !== def) params.set(key, value);
   }
 
-  if (state.activeView !== 'planner') params.set('view', state.activeView);
+  if (state.activeView !== DEFAULT_VIEW) params.set('view', state.activeView);
+  if (state.planFor === 'later') params.set('plan', 'later');
+  if (!state.includeOptional) params.set('opt', '0');
 
   // Feeder inputs, only where they differ from the defaults
   const f = state.feeder;

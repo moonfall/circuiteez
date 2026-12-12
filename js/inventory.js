@@ -86,6 +86,200 @@ function evaluateInventoryItem(item, index) {
   return { level: 'ok', text: `OK${shared}` };
 }
 
+// ---- What the inventory needs ------------------------------------------------
+// Each dedicated load needs a circuit of its own. Shareable loads of the same
+// voltage are pooled on one circuit: the fewest that will do, so add more if
+// they'll run at the same time.
+
+function loadType(item, horizon) {
+  return horizon === 'later' ? (item.future || item.now) : item.now;
+}
+
+function countedLoads() {
+  return state.inventory
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.required || state.includeOptional);
+}
+
+function inventoryNeeds(horizon) {
+  const needs = { c208_3p: 0, c208_1p: 0, c120: 0 };
+  const shareable = { c208_3p: 0, c208_1p: 0, c120: 0 };
+  for (const { item } of countedLoads()) {
+    const type = loadType(item, horizon);
+    if (item.dedicated) needs[type]++;
+    else shareable[type]++;
+  }
+  for (const type of Object.keys(shareable)) {
+    if (shareable[type] > 0) needs[type]++;
+  }
+  return { needs, shareable };
+}
+
+function describeMix(c) {
+  const parts = [];
+  if (c.c208_3p) parts.push(`${c.c208_3p}× 3Ø`);
+  if (c.c208_1p) parts.push(`${c.c208_1p}× 208V 1Ø`);
+  if (c.c120) parts.push(`${c.c120}× 120V`);
+  return parts.length ? parts.join(', ') : 'no circuits';
+}
+
+function setPlanFor(horizon) {
+  state.planFor = horizon === 'later' ? 'later' : 'now';
+  updateAll();
+}
+
+function setIncludeOptional(on) {
+  state.includeOptional = !!on;
+  updateAll();
+}
+
+// Make the circuit mix exactly what the loads need, adding conductor sets
+// if the current pull can't carry it.
+function applyInventoryMix() {
+  const { needs } = inventoryNeeds(state.planFor);
+  const minSets = minSetsFor(needs, state.mwbc);
+  if (minSets > 12) {
+    showTemporaryWarning('Too many circuits for one branch pull',
+      `These loads need ${minSets} conductor sets; one EMT pull carries up to 12. The mix was not changed. Turn on MWBC, or plan a subpanel in step 2.`);
+    scrollToSection('mixSection');
+    return;
+  }
+  hideWarning();
+  state.circuits = { ...needs };
+  let note = '';
+  if (minSets > state.sets) {
+    note = ` Added conductor sets to fit: now ${minSets}.`;
+    state.sets = minSets;
+    state.selectedEmtTrade = null;
+  }
+  updateAll();
+  showShareToast(`Circuit mix set to ${describeMix(needs)}.${note}`);
+}
+
+function applyInventoryMinimums() {
+  const { needs } = inventoryNeeds(state.planFor);
+  document.getElementById('permFilterMin3P').value = needs.c208_3p;
+  document.getElementById('permFilterMin1P').value = needs.c208_1p;
+  document.getElementById('permFilterMin120').value = needs.c120;
+  onPermFilterChange();
+  scrollToSection('permutationsSection');
+}
+
+// Assign each unassigned load to a circuit of the voltage it needs (now or
+// later): dedicated loads to an empty circuit, shareable loads alongside other
+// shareable loads first, then to an empty circuit.
+function autoAssignLoads() {
+  let assigned = 0;
+  let unplaced = 0;
+  for (const { item } of countedLoads()) {
+    if (item.assign) continue;
+    const type = loadType(item, state.planFor);
+    const count = state.circuits[type];
+    const occupants = n => itemsOnCircuit(type, n).map(o => o.item);
+    let target = null;
+    if (!item.dedicated) {
+      let fewest = Infinity;
+      for (let n = 1; n <= count; n++) {
+        const on = occupants(n);
+        if (on.length > 0 && on.every(o => !o.dedicated) && on.length < fewest) {
+          target = n;
+          fewest = on.length;
+        }
+      }
+    }
+    if (target === null) {
+      for (let n = 1; n <= count; n++) {
+        if (occupants(n).length === 0) { target = n; break; }
+      }
+    }
+    if (target === null) {
+      unplaced++;
+    } else {
+      item.assign = { type, n: target };
+      assigned++;
+    }
+  }
+  updateAll();
+  showShareToast(unplaced
+    ? `Assigned ${assigned} load${assigned === 1 ? '' : 's'}; ${unplaced} had no free circuit of the right voltage. Add circuits, then try again.`
+    : assigned ? `Assigned ${assigned} load${assigned === 1 ? '' : 's'}.` : 'Every counted load is already assigned.');
+}
+
+const NEEDS_BTN = 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition border';
+
+function renderInventoryNeeds() {
+  const box = document.getElementById('inventoryNeeds');
+  const hints = ['c208_3p', 'c208_1p', 'c120'].map(t => document.getElementById(`need_${t}`));
+  if (state.inventory.length === 0) {
+    box.classList.add('hidden');
+    hints.forEach(h => h.classList.add('hidden'));
+    return;
+  }
+
+  const horizon = state.planFor;
+  const other = horizon === 'now' ? 'later' : 'now';
+  const { needs, shareable } = inventoryNeeds(horizon);
+  const otherNeeds = inventoryNeeds(other).needs;
+  const minSets = minSetsFor(needs, state.mwbc);
+  const slots = calculateBreakerSlots(needs.c208_3p, needs.c208_1p, needs.c120, state.mwbc);
+  const matches = CIRCUIT_TYPE_ORDER.every(t => state.circuits[t] === needs[t]);
+  const unassigned = countedLoads().filter(({ item }) => !item.assign).length;
+  const differs = CIRCUIT_TYPE_ORDER.some(t => otherNeeds[t] !== needs[t]);
+  const pooled = CIRCUIT_TYPE_ORDER.filter(t => shareable[t] > 1)
+    .map(t => `${shareable[t]} shareable ${CIRCUIT_TYPES[t].short}`);
+
+  const toggle = (value, label) => `
+    <button type="button" onclick="setPlanFor('${value}')" aria-pressed="${horizon === value}"
+      class="px-2.5 py-1 font-bold transition ${horizon === value ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'}">${label}</button>`;
+  const chip = type => `<span class="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 font-mono ${CIRCUIT_TYPES[type].text}">
+      <span class="text-base font-bold">${needs[type]}</span>× ${CIRCUIT_TYPES[type].short}</span>`;
+
+  box.className = 'p-3.5 rounded-xl bg-slate-950 border border-sky-500/30 space-y-3 text-xs';
+  box.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="font-bold text-sky-300">What these loads need</div>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="inline-flex rounded-lg overflow-hidden border border-slate-700 text-[11px]" role="group" aria-label="Plan circuits for">
+          ${toggle('now', 'Now')}${toggle('later', 'Later')}
+        </div>
+        <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
+          <input type="checkbox" ${state.includeOptional ? 'checked' : ''} onchange="setIncludeOptional(this.checked)" class="accent-amber-500" />
+          Include optional loads
+        </label>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      ${CIRCUIT_TYPE_ORDER.map(chip).join('')}
+      <span class="text-[11px] text-slate-400 font-mono">→ ${slots} breaker spaces • ${minSets > 12 ? `${minSets} sets: too many for one pull` : `${minSets} conductor set${minSets === 1 ? '' : 's'} as branch pulls`}</span>
+    </div>
+    <p class="text-[11px] text-slate-400">
+      One circuit per dedicated load${pooled.length ? `; ${pooled.join(' and ')} loads share one circuit${pooled.length > 1 ? ' per voltage' : ''} (add more if they run at the same time)` : ''}.
+      ${differs ? `${other === 'later' ? 'Later' : 'Now'} it would be ${describeMix(otherNeeds)}.` : `Same ${other} as ${horizon}.`}
+    </p>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" onclick="applyInventoryMix()" ${matches ? 'disabled' : ''}
+        class="${NEEDS_BTN} ${matches ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 cursor-default' : 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-400'}">
+        ${matches ? '✓ Circuit mix matches' : 'Set circuit mix to this'}</button>
+      <button type="button" onclick="applyInventoryMinimums()" class="${NEEDS_BTN} bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700">
+        Find mixes with at least this ↓</button>
+      <button type="button" onclick="autoAssignLoads()" ${unassigned ? '' : 'disabled'}
+        class="${NEEDS_BTN} bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed">
+        ${unassigned ? `Assign ${unassigned} unassigned load${unassigned === 1 ? '' : 's'}` : 'All loads assigned'}</button>
+    </div>`;
+
+  // Hints beside the circuit counters in step 2
+  CIRCUIT_TYPE_ORDER.forEach((type, i) => {
+    const hint = hints[i];
+    const have = state.circuits[type];
+    const need = needs[type];
+    hint.classList.remove('hidden');
+    hint.className = `text-[11px] font-mono mt-0.5 ${have < need ? 'text-amber-300' : 'text-emerald-300'}`;
+    hint.textContent = have < need
+      ? `Loads need ${need} (${horizon}): ${need - have} short`
+      : `Loads need ${need} (${horizon}) ✓${have > need ? ` • ${have - need} spare` : ''}`;
+  });
+}
+
 const STATUS_STYLES = {
   ok:    'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
   info:  'bg-sky-500/15 text-sky-300 border-sky-500/30',
@@ -148,10 +342,11 @@ function renderInventory() {
   document.getElementById('inventorySummary').className =
     `text-xs font-mono px-3 py-1 rounded-xl bg-slate-950 border ${problems ? 'border-rose-500/50 text-rose-300' : requiredUnassigned ? 'border-amber-500/40 text-amber-300' : 'border-slate-700 text-slate-300'}`;
   document.getElementById('inventoryAddBtn').disabled = items.length >= INVENTORY_LIMITS.maxItems;
+  renderInventoryNeeds();
 
   if (items.length === 0) {
     tbody.innerHTML = `<tr><td colspan="8" class="py-6 px-4 text-center text-slate-400">
-      Add your tools, outlets and equipment, then assign each one to a circuit.</td></tr>`;
+      Add your tools, outlets and equipment. The planner then works out the circuits they need, or set the circuit mix by hand below.</td></tr>`;
     return;
   }
 
@@ -197,7 +392,7 @@ function renderInventory() {
           <span class="inline-block text-[11px] font-mono px-2 py-1 rounded border ${STATUS_STYLES[ev.level]}">${escapeHtml(ev.text)}</span>
         </td>
         <td class="py-2 px-2 text-right">
-          <button type="button" onclick="removeInventoryItem(${i})" aria-label="Remove load"
+          <button type="button" onclick="removeInventoryItem(${i})" aria-label="Remove ${escapeHtml(itemDisplayName(item, i))}"
             class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-rose-900/70 border border-slate-700 text-slate-300 hover:text-rose-200 transition">×</button>
         </td>
       </tr>

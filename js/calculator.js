@@ -32,7 +32,9 @@ const state = {
   awg: 12,
   mwbc: true,
   selectedEmtTrade: null, // null = auto-select minimum passing EMT
-  activeView: 'planner',
+  activeView: 'circuits',
+  planFor: 'now',         // which inventory voltages to plan circuits for: 'now' or 'later'
+  includeOptional: true,  // count optional loads when working out circuit needs
   inventory: [], // named loads; see js/inventory.js
   feeder: { ...FEEDER_DEFAULTS }, // subpanel feeder inputs; see js/sizing.js
   circuits: {
@@ -42,39 +44,68 @@ const state = {
   }
 };
 
-// Which sections each top tab shows
+// The three steps, each a top tab showing one view
 const VIEWS = {
-  planner: {
-    tab: 'tabBtnPlanner',
-    sections: ['plannerMainWorkspace', 'inventorySection', 'permutationsSection', 'conductorMapSection', 'panelScheduleSection']
-  },
-  permutations: { tab: 'tabBtnPermutations', sections: ['permutationsSection'] },
-  sizing: { tab: 'tabBtnSizing', sections: ['sizingSection'] }
+  circuits:  { tab: 'tabBtnCircuits',  view: 'viewCircuits' },  // 1. Loads & Circuits
+  pull:      { tab: 'tabBtnPull',      view: 'viewPull' },      // 2. Pull vs Subpanel
+  reference: { tab: 'tabBtnReference', view: 'viewReference' }  // 3. Reference
 };
-const ALL_VIEW_SECTIONS = [...new Set(Object.values(VIEWS).flatMap(v => v.sections))];
+const DEFAULT_VIEW = 'circuits';
 
 function switchView(view) {
-  if (!VIEWS[view]) view = 'planner';
+  if (!VIEWS[view]) view = DEFAULT_VIEW;
   state.activeView = view;
   for (const [name, def] of Object.entries(VIEWS)) {
     const active = name === view;
-    document.getElementById(def.tab).className = `px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 ${
+    const tab = document.getElementById(def.tab);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    tab.className = `shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-2 ${
       active ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400/60'
     }`;
+    document.getElementById(def.view).classList.toggle('hidden', !active);
   }
-  for (const id of ALL_VIEW_SECTIONS) {
-    document.getElementById(id).classList.toggle('hidden', !VIEWS[view].sections.includes(id));
-  }
+  styleVerdictBadge();
   refreshFrontierChart();
   syncUrlFromState();
 }
 
-function jumpToPermutations() {
-  if (state.activeView !== 'planner') {
-    switchView('planner');
-  }
-  const el = document.getElementById('permutationsSection');
+// The step-2 tab carries the current verdict; it needs dark text on the
+// active (amber) tab.
+let lastVerdictSubpanel = false;
+function styleVerdictBadge() {
+  const badge = document.getElementById('tabVerdictBadge');
+  badge.textContent = lastVerdictSubpanel ? 'Subpanel' : 'Branch pull OK';
+  const tone = state.activeView === 'pull'
+    ? 'bg-slate-950/15 text-slate-950 border-slate-950/30'
+    : lastVerdictSubpanel ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+  badge.className = `hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono rounded-full border ${tone}`;
+}
+
+function scrollToSection(id) {
+  const el = document.getElementById(id);
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function jumpToPermutations() {
+  if (state.activeView !== 'circuits') switchView('circuits');
+  scrollToSection('permutationsSection');
+}
+
+// Smallest number of conductor sets that carries a circuit mix as branch pulls
+function minSetsFor(circuits, mwbc) {
+  const { hotsNeeded, neutralsNeeded } = computeConductorDemand(circuits, mwbc);
+  return Math.max(1, Math.ceil(hotsNeeded / 3), neutralsNeeded);
+}
+
+function useMinimumSets() {
+  const min = minSetsFor(state.circuits, state.mwbc);
+  if (min <= 12) setSets(min);
+}
+
+// Explorer minimum inputs: whole numbers from 0 to 36; anything else reads as 0
+function readMinFilter(id) {
+  const n = parseInt(document.getElementById(id).value, 10);
+  return Number.isInteger(n) ? Math.max(0, Math.min(36, n)) : 0;
 }
 
 function calculateBreakerSlots(c3p, c1p, c120, mwbc) {
@@ -94,9 +125,9 @@ function calculateBreakerSlots(c3p, c1p, c120, mwbc) {
 function renderPermutations() {
   const availHots = state.sets * 3;
   const availNeutrals = state.sets;
-  const min3p = parseInt(document.getElementById('permFilterMin3P').value, 10) || 0;
-  const min1p = parseInt(document.getElementById('permFilterMin1P').value, 10) || 0;
-  const min120 = parseInt(document.getElementById('permFilterMin120').value, 10) || 0;
+  const min3p = readMinFilter('permFilterMin3P');
+  const min1p = readMinFilter('permFilterMin1P');
+  const min120 = readMinFilter('permFilterMin120');
   const packedMode = document.getElementById('permPackedMode').value;
   const sortBy = document.getElementById('permSortBy').value;
 
@@ -134,8 +165,7 @@ function renderPermutations() {
   }
 
   const maxPackedCount = allValid.filter(p => p.isMaxPacked).length;
-  document.getElementById('tabPermCountBadge').textContent = `${maxPackedCount}`;
-  document.getElementById('inlinePermCountBadge').textContent = `${maxPackedCount} Max Combos →`;
+  document.getElementById('inlinePermCountBadge').textContent = `${maxPackedCount} full mixes ↓`;
 
   renderPermutationCharts(allValid, { min3p, min1p, min120 });
   renderFrontierChart(allValid, { min3p, min1p, min120 });
@@ -156,13 +186,14 @@ function renderPermutations() {
   });
 
   document.getElementById('permSubtitle').textContent =
-    `Showing combinations for ${state.sets} set(s) (${availHots} Hots, ${availNeutrals} Neutrals) • MWBC ${state.mwbc ? 'ON' : 'OFF'}`;
+    `Mixes that fit ${state.sets} set(s) (${availHots} hots, ${availNeutrals} neutrals) • MWBC ${state.mwbc ? 'on' : 'off'}. Click one to make it your circuit mix.`;
   document.getElementById('permTotalFoundBadge').textContent =
-    `${filtered.length} Shown (${maxPackedCount} Max-Packed / ${allValid.length} Total)`;
+    `${filtered.length} shown (${maxPackedCount} full / ${allValid.length} total)` +
+    (filtered.length > 150 ? ' • table lists first 150' : '');
 
   const tbody = document.getElementById('permutationsTableBody');
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="py-6 px-4 text-center text-slate-400">No combinations match the selected minimum circuit filters for ${state.sets} set(s).</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="py-6 px-4 text-center text-slate-400">No mixes meet these minimums with ${state.sets} set(s). Add conductor sets or lower a minimum.</td></tr>`;
     return;
   }
 
@@ -176,7 +207,7 @@ function renderPermutations() {
         <td class="py-2.5 px-3 font-bold text-sky-300">${p.c120}× 120V</td>
         <td class="py-2.5 px-3 text-white font-semibold">
           ${p.totalCircuits}
-          ${p.isMaxPacked ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">FULL</span>' : ''}
+          ${p.isMaxPacked ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Full</span>' : ''}
         </td>
         <td class="py-2.5 px-3 text-slate-300">${p.hotsUsed}/${availHots} H • ${p.neutralsUsed}/${availNeutrals} N</td>
         <td class="py-2.5 px-3 text-slate-300">${p.slots} slots (${recPanel}-sp)</td>
@@ -187,7 +218,7 @@ function renderPermutations() {
                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                 : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
             }">
-            ${isCurrent ? 'Active' : 'Load into Planner'}
+            ${isCurrent ? 'Current mix' : 'Use this mix'}
           </button>
         </td>
       </tr>
@@ -196,6 +227,9 @@ function renderPermutations() {
 }
 
 function onPermFilterChange() {
+  for (const id of ['permFilterMin3P', 'permFilterMin1P', 'permFilterMin120']) {
+    document.getElementById(id).value = readMinFilter(id);
+  }
   renderPermutations();
   syncUrlFromState();
 }
@@ -203,11 +237,9 @@ function onPermFilterChange() {
 function loadPermutation(c3p, c1p, c120) {
   hideWarning();
   state.circuits = { c208_3p: c3p, c208_1p: c1p, c120: c120 };
-  if (state.activeView === 'permutations') {
-    switchView('planner');
-  }
+  if (state.activeView !== 'circuits') switchView('circuits');
   updateAll();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  scrollToSection('mixSection');
 }
 
 // Quick Preset Buttons for Sets (3, 4, 5, 6, 8, 10)
@@ -268,7 +300,7 @@ function adjustCircuit(type, delta) {
     if (req.hotsNeeded > availHots || req.neutralsNeeded > availNeutrals) {
       showTemporaryWarning(
         `Cannot add another ${type === 'c208_3p' ? '208V 3Ø' : type === 'c208_1p' ? '208V 1Ø' : '120V'} circuit`,
-        `Adding it requires ${req.hotsNeeded} hots & ${req.neutralsNeeded} neutrals, but ${state.sets} set(s) only provide ${availHots} hots & ${availNeutrals} neutrals. Increase Full Sets or enable MWBC.`
+        `Adding it requires ${req.hotsNeeded} hots & ${req.neutralsNeeded} neutrals, but ${state.sets} set(s) only provide ${availHots} hots & ${availNeutrals} neutrals. Add a conductor set, turn on MWBC, or compare a subpanel in step 2.`
       );
       return;
     }
@@ -350,7 +382,21 @@ function updateAll() {
       : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
   }`;
 
+  btn12.setAttribute('aria-pressed', state.awg === 12 ? 'true' : 'false');
+  btn10.setAttribute('aria-pressed', state.awg === 10 ? 'true' : 'false');
+
+  document.getElementById('mixSetsDisplay').textContent = `${totalSets} Set${totalSets === 1 ? '' : 's'}`;
+  const minSets = minSetsFor(state.circuits, state.mwbc);
+  document.getElementById('mixSetsNote').textContent = minSets > 12
+    ? `This mix needs ${minSets} sets, more than one pull can carry; see step 2 for a subpanel`
+    : `${totalSets * 3} hots, ${totalSets} neutrals • minimum for this mix: ${minSets} set${minSets === 1 ? '' : 's'}`;
+  const useMinBtn = document.getElementById('mixUseMinSets');
+  useMinBtn.classList.toggle('hidden', minSets === totalSets || minSets > 12);
+  useMinBtn.textContent = `Use ${minSets}`;
+  useMinBtn.title = `Change to ${minSets} set${minSets === 1 ? '' : 's'}, the fewest that carry this mix`;
+
   const mwbcBtn = document.getElementById('mwbcToggleBtn');
+  mwbcBtn.setAttribute('aria-pressed', state.mwbc ? 'true' : 'false');
   mwbcBtn.textContent = state.mwbc ? 'MWBC: ON' : 'MWBC: OFF';
   mwbcBtn.className = state.mwbc
     ? 'px-3.5 py-2 rounded-xl font-mono text-xs font-bold border transition shrink-0 bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
@@ -822,29 +868,57 @@ function updateAll() {
     renderBusColumn(rightBus, 'Even Spaces (Right Bus)');
 
   // 5. Subpanel Breakpoint Advisory & Comparison Table
-  // Option B uses the feeder chosen on the Feeder & EMT Sizing tab
+  // Option B uses the feeder chosen under Option B in step 2
   const feeder = sizeFeeder(state.feeder);
   const feederDesc = feeder.error
-    ? `${state.feeder.amps} A feeder (see Feeder & EMT Sizing)`
+    ? `${state.feeder.amps} A feeder (see Option B below)`
     : `${state.feeder.amps} A feeder: 4× ${awgLabel(feeder.phase.size)} + ${awgLabel(feeder.bond.size)} bond`;
   const feederEmt = feeder.error || !feeder.fit
-    ? 'See Feeder & EMT Sizing'
+    ? 'See Option B below'
     : `${feeder.fit.emt.trade} (${feeder.fit.emt.metric}) EMT (${feederDesc})`;
-  const subpanelBetter = totalSets >= 5 || totalSlotsUsed >= 12;
+  // Branch-circuit voltage drop over the same run, at 80% of the usual breaker
+  // for this wire size (CEC 8-102: 3% branch, 5% total)
+  const wire = CONDUCTORS.find(c => c.size === String(spec.awg));
+  const branchAmps = Math.round(parseInt(spec.typicalBreaker, 10) * 0.8);
+  const ohms = wire.ohmPerKm * state.feeder.lengthM / 1000;
+  const vd120 = 2 * branchAmps * ohms / 120 * 100;
+  const vd208 = 2 * branchAmps * ohms / 208 * 100;
+  const vd3p = Math.sqrt(3) * branchAmps * ohms / 208 * 100;
+  const vdCell = (pct, label) =>
+    `<span class="${pct > 3 ? 'text-amber-300 font-semibold' : ''}">${label} ${pct.toFixed(1)}%</span>`;
+  // One rule drives the advisory, the verdict pill and the step-2 tab badge
+  const reasons = [];
+  const worstVd = [
+    [state.circuits.c120 > 0, vd120, '120V'],
+    [state.circuits.c208_1p > 0, vd208, '208V 1Ø'],
+    [state.circuits.c208_3p > 0, vd3p, '3Ø']
+  ].filter(([present, pct]) => present && pct > 3).sort((a, b) => b[1] - a[1])[0];
+  if (worstVd) reasons.push(`#${spec.awg} ${worstVd[2]} circuits drop ${worstVd[1].toFixed(1)}% over ${state.feeder.lengthM} m`);
+  if (totalSets >= 5) reasons.push(`${totalSets} sets means ${totalWiresInPipe} conductors in one EMT`);
+  if (totalSlotsUsed >= 12) reasons.push(`${totalSlotsUsed} breaker spaces needed in the main panel`);
+  const subpanelBetter = reasons.length > 0;
   const advisoryBox = document.getElementById('subpanelAdvisoryBox');
-  if (totalSets >= 5) {
+  if (subpanelBetter) {
     advisoryBox.classList.remove('hidden');
     document.getElementById('subpanelAdvisoryTitle').textContent =
-      `Subpanel Breakpoint Advisory (${totalSets} Sets = ${totalWiresInPipe} Conductors)`;
+      `A subpanel is worth considering: ${reasons.join('; ')}`;
     document.getElementById('subpanelAdvisoryText').textContent =
-      `Pulling ${totalSets} full branch sets requires ${totalWiresInPipe} conductors in ${minPassingEmt.trade} (${minPassingEmt.metric}) EMT and consumes ${totalSlotsUsed} breaker spaces back at your main electrical room. Instead, pulling a single 5-wire 3-phase feeder (3 Hots + 1 Neutral + 1 Bond; ${feederEmt}) uses only 3 breaker spaces in the main panel and puts a local ${recPanelSpaces}-space 3Ø subpanel right in your workshop.`;
+      `Pulling ${totalSets} branch set${totalSets === 1 ? '' : 's'} needs ${totalWiresInPipe} conductors in ${minPassingEmt.trade} (${minPassingEmt.metric}) EMT and ${totalSlotsUsed} breaker spaces back in the main panel. A single 5-wire 3-phase feeder (3 hots + neutral + bond; ${feederEmt}) uses 3 spaces in the main panel and puts a ${recPanelSpaces}-space 3Ø subpanel in the workshop.` +
+      (worstVd ? ` To keep branch pulls instead, larger wire brings the voltage drop down.` : '');
   } else {
     advisoryBox.classList.add('hidden');
   }
 
+  lastVerdictSubpanel = subpanelBetter;
+  styleVerdictBadge();
+  const runInput = document.getElementById('runLength');
+  if (document.activeElement !== runInput) runInput.value = state.feeder.lengthM;
+
+  const feederVd = feeder.error ? null : feeder.vdPct;
+
   document.getElementById('compSetsLabel').textContent = `${totalSets} Set${totalSets === 1 ? '' : 's'}`;
   const verdictEl = document.getElementById('architectureVerdict');
-  verdictEl.textContent = subpanelBetter ? 'Local Subpanel Recommended' : 'Individual Branch Pulls Viable';
+  verdictEl.textContent = subpanelBetter ? 'Subpanel recommended' : 'Branch pulls practical';
   verdictEl.className = subpanelBetter
     ? 'text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold'
     : 'text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
@@ -869,6 +943,13 @@ function updateAll() {
       <td class="py-2.5 px-3 font-medium text-slate-300">CEC Table 5C Derating</td>
       <td class="py-2.5 px-3 font-mono text-slate-200">${derateInfo.pct}% (${cccCount} CCCs in raceway)</td>
       <td class="py-2.5 px-3 font-mono text-amber-300">${state.feeder.neutralCcc ? '80% (4 CCCs: neutral counted)' : '100% (Only 3 CCCs in feeder pipe)'}</td>
+    </tr>
+    <tr>
+      <td class="py-2.5 px-3 font-medium text-slate-300">Voltage Drop over ${state.feeder.lengthM} m</td>
+      <td class="py-2.5 px-3 font-mono text-slate-200">${vdCell(vd120, '120V')} • ${vdCell(vd208, '208V 1Ø')} • ${vdCell(vd3p, '3Ø')}
+        <div class="text-[11px] text-slate-400 font-sans mt-0.5">#${spec.awg} at ${branchAmps} A (80% of ${spec.typicalBreaker}); over 3% needs bigger wire</div></td>
+      <td class="py-2.5 px-3 font-mono text-amber-300">${feederVd === null ? 'See Option B below' : `Feeder ${feederVd.toFixed(1)}%`}
+        <div class="text-[11px] text-slate-400 font-sans mt-0.5">Short branch runs inside the workshop add little</div></td>
     </tr>
     <tr>
       <td class="py-2.5 px-3 font-medium text-slate-300">Future Expansion</td>
