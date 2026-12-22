@@ -548,6 +548,7 @@ function drawInventory() {
     `text-xs font-mono px-3 py-1 rounded-xl bg-slate-950 border ${problems ? 'border-rose-500/50 text-rose-300' : requiredUnassigned ? 'border-amber-500/40 text-amber-300' : 'border-slate-700 text-slate-300'}`;
   document.getElementById('inventoryAddBtn').disabled = items.length >= INVENTORY_LIMITS.maxItems;
   renderInventoryNeeds();
+  renderSortHeadings();
 
   if (items.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" class="py-6 px-4 text-center text-slate-400">
@@ -616,6 +617,81 @@ function drawInventory() {
       </tr>
     `;
   }).join('');
+}
+
+// ---- Sorting ------------------------------------------------------------------
+// Clicking a heading reorders the list once, rather than keeping it sorted, so
+// rows don't jump while they're being edited. Clicks go ascending, descending,
+// then back to the order before sorting. Equal rows keep their order, so
+// sorting by load and then group gives groups with their loads in name order.
+
+const VOLTAGE_ORDER = ['c120', 'c208_1p', 'c208_3p'];
+const STATUS_ORDER = ['error', 'warn', 'info', 'muted', 'ok'];
+
+// Sort value for each column; null means blank, which always goes last
+const INVENTORY_SORTS = {
+  name:      { label: 'load',         value: i => i.name.trim() || null },
+  group:     { label: 'group',        value: i => i.group || null },
+  now:       { label: 'voltage now',  value: i => VOLTAGE_ORDER.indexOf(i.now) },
+  amps:      { label: 'nominal amps', value: i => i.amps },
+  breaker:   { label: 'breaker size', value: i => i.breaker },
+  future:    { label: 'voltage later', value: i => i.future ? VOLTAGE_ORDER.indexOf(i.future) : null },
+  required:  { label: 'need',         value: i => i.required ? 0 : 1 },
+  dedicated: { label: 'circuit use',  value: i => i.dedicated ? 0 : 1 },
+  assign:    { label: 'assigned circuit', value: i => i.assign ? CIRCUIT_TYPE_ORDER.indexOf(i.assign.type) * 1000 + i.assign.n : null },
+  status:    { label: 'status',       value: (i, n) => STATUS_ORDER.indexOf(evaluateInventoryItem(i, n).level) }
+};
+
+let inventorySort = null;       // { key, dir } of the last sort
+let inventoryUnsorted = null;   // the items in their order before sorting
+
+function sortedInventory(key, dir) {
+  return state.inventory
+    .map((item, index) => ({ item, value: INVENTORY_SORTS[key].value(item, index) }))
+    .sort((a, b) => {
+      if (a.value === null || b.value === null) return (a.value === null) - (b.value === null);
+      return dir * (typeof a.value === 'string'
+        ? a.value.localeCompare(b.value, undefined, { numeric: true, sensitivity: 'base' })
+        : a.value - b.value);
+    })
+    .map(row => row.item);
+}
+
+// The last sort, if edits since then haven't put the list out of order
+function currentSort() {
+  if (!inventorySort) return null;
+  const sorted = sortedInventory(inventorySort.key, inventorySort.dir);
+  return sorted.every((item, i) => item === state.inventory[i]) ? inventorySort : null;
+}
+
+function sortInventory(key) {
+  const current = currentSort();
+  if (current && current.key === key && current.dir === -1) {
+    // Loads added since the first sort stay at the end
+    const before = inventoryUnsorted.filter(item => state.inventory.includes(item));
+    state.inventory = before.concat(state.inventory.filter(item => !before.includes(item)));
+    inventorySort = null;
+  } else {
+    if (!inventorySort) inventoryUnsorted = [...state.inventory];
+    const dir = current && current.key === key ? -1 : 1;
+    state.inventory = sortedInventory(key, dir);
+    inventorySort = { key, dir };
+  }
+  updateAll();
+}
+
+function renderSortHeadings() {
+  const current = currentSort();
+  document.querySelectorAll('[data-sort]').forEach(btn => {
+    const { label } = INVENTORY_SORTS[btn.dataset.sort];
+    const dir = current && current.key === btn.dataset.sort ? current.dir : 0;
+    btn.dataset.text = btn.dataset.text || btn.textContent;
+    btn.textContent = btn.dataset.text + (dir === 1 ? ' ▲' : dir === -1 ? ' ▼' : '');
+    btn.classList.toggle('text-amber-300', dir !== 0);
+    btn.disabled = state.inventory.length < 2;
+    btn.title = dir === 1 ? `Sort by ${label}, reversed` : dir === -1 ? 'Back to the order before sorting' : `Sort by ${label}`;
+    btn.setAttribute('aria-label', `${btn.title}${dir ? ` (now sorted ${dir === 1 ? 'ascending' : 'descending'})` : ''}`);
+  });
 }
 
 function addInventoryItem() {

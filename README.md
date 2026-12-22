@@ -86,6 +86,11 @@ equipment. For each load you can set:
 - **Circuit use**: dedicated (its own circuit) or shareable with other shareable loads
 - **Assigned to**: one of the circuits from the circuit mix, e.g. `120V #3`
 
+Click a column heading to sort the list; click again to reverse it, and a third time to go
+back to the order before sorting. Blanks go last. Sorting is a one-time reorder, so rows stay
+put while you edit, and the new order is saved in the link. Ties keep their order: sort by
+Load, then Group, to list each group's loads by name.
+
 Above the table, **What these loads need** works out the circuits: one per dedicated
 load, plus one shared circuit per voltage for the shareable loads (add more if they'll
 run at the same time). Switch between **Now** and **Later** voltages, and choose whether
