@@ -11,10 +11,10 @@
 const SHARE_LIMITS = {
   minSets: 1,
   maxSets: 12,
-  maxCircuits: 36 // 12 sets × 3 hots: no mix can need more than this
+  maxCircuits: 42 // a 42-space subpanel of 120V circuits is the largest mix
 };
 
-// Explorer minimums: [URL key, <input> id]; whole numbers 0–36, default 0
+// Explorer minimums: [URL key, <input> id]; whole numbers 0–42, default 0
 const SHARE_MIN_INPUTS = [
   ['min3p', 'permFilterMin3P'],
   ['min1p', 'permFilterMin1P'],
@@ -82,6 +82,10 @@ function applyStateFromUrl(search = window.location.search) {
   // Old explorer links land on step 1 scrolled to the explorer
   state.scrollTo = view === 'permutations' ? 'permutationsSection' : view === 'sizing' ? 'feederSection' : null;
 
+  if (params.get('fit') === 'panel') state.fitTo = 'panel';
+  const spaces = parseIntInRange(params.get('spaces'), 1, 100);
+  if (SUBPANEL_SPACES.includes(spaces)) state.panelSpaces = spaces;
+
   if (params.get('plan') === 'later') state.planFor = 'later';
   if (params.get('opt') === '0') state.includeOptional = false;
 
@@ -129,6 +133,8 @@ function buildShareParams() {
   }
 
   if (state.activeView !== DEFAULT_VIEW) params.set('view', state.activeView);
+  if (planningForSubpanel()) params.set('fit', 'panel');
+  if (state.panelSpaces !== DEFAULT_SUBPANEL_SPACES) params.set('spaces', state.panelSpaces);
   if (state.planFor === 'later') params.set('plan', 'later');
   if (!state.includeOptional) params.set('opt', '0');
 

@@ -35,9 +35,27 @@ Then open <http://localhost:8000>.
 You can also double-click `index.html` to open it straight from disk. Everything works
 that way except sharing: a `file://` link only works on your own computer.
 
+## Fitting circuits to conductor sets or a subpanel
+
+**Fit circuits to** (beside the circuit counters and above the explorer in step 1)
+chooses what limits the mix:
+
+- **Conductor sets**: the hots and neutrals in a branch pull, 1–12 sets.
+- **Subpanel size**: the breaker spaces in a 12, 18, 24, 30 or 42-space 3Ø subpanel. The
+  counters, explorer, charts and panel schedule all use that size.
+
+Panel fit checks positions as well as the total: 2- and 3-pole breakers need adjacent
+spaces on one side, so nine 2-pole breakers (18 spaces) don't fit an 18-space panel.
+Multi-wire groups go on common-trip breakers where there's room, and otherwise on single
+poles with their own neutrals. Only spaces are checked, not the load on the feeder, and a
+main breaker is assumed not to use any of the spaces.
+
+While planning for a subpanel, Option A in step 2 follows the mix with the fewest
+conductor sets that carry it. The same size picker is under Option B there.
+
 ## Mixes that fit: chart and maps
 
-Section 4 of step 1, **Mixes That Fit Your Conductor Sets**, opens with a single line chart of the **full** mixes (where no
+Section 4 of step 1, **Mixes That Fit…**, opens with a single line chart of the **full** mixes (where no
 other circuit fits): one line per number of 208V 3Ø circuits, plotting 208V 1Ø circuits
 across against 120V circuits up. Each line runs from top-left to bottom-right, and each
 extra 3Ø circuit gives a lower line. Hover near a point for details (the line highlights)
@@ -48,8 +66,8 @@ greyed out, split exactly where a line crosses a minimum.
 Below it, **Show grids of every combination** opens one small grid per number of 208V 3Ø
 circuits, including mixes that aren't full. In each,
 208V 1Ø circuits run across and 120V circuits run up, on the same scale in every panel.
-A filled square is a mix that fits the current conductor pull, shaded by how much of
-the bundle it uses; a dot marks a full mix (nothing else fits) and a white ring marks
+A filled square is a mix that fits the current limit, shaded by how much of
+it is used; a dot marks a full mix (nothing else fits) and a white ring marks
 the current plan. Hover a square for details and click it to use that mix. Squares
 outside the minimum filters are faded; the table below lists the same combinations.
 
@@ -71,7 +89,7 @@ optional loads count. It also shows the breaker spaces and the fewest conductor 
 that carry that mix as branch pulls. From there you can:
 
 - **Set circuit mix to this**: makes the circuit mix exactly what the loads need,
-  adding conductor sets if the current number can't carry it
+  adding conductor sets (or enlarging the subpanel) if the current limit can't carry it
 - **Find mixes with at least this**: fills in the explorer minimums and jumps to it
 - **Assign unassigned loads**: puts each unassigned load on a free circuit of the right
   voltage (dedicated loads on an empty circuit, shareable loads with other shareable loads)
@@ -127,11 +145,12 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `sets` | Full conductor sets (3 hots + 1 neutral) | 1–12 |
 | `awg` | Conductor gauge | `12`, `10` |
 | `mwbc` | Multi-wire branch circuits | `1` on, `0` off |
-| `c3p` / `c1p` / `c120` | 208V 3Ø / 208V 1Ø / 120V circuit counts | 0–36 |
+| `c3p` / `c1p` / `c120` | 208V 3Ø / 208V 1Ø / 120V circuit counts | 0–42 |
 | `emt` | EMT size being previewed, in mm (optional) | `16`, `21`, `27`, `35`, `41`, `53`, `63`, `78` |
 | `view` | Open on another step (optional) | `pull`, `reference` |
+| `fit`, `spaces` | Fit circuits to a subpanel (`fit=panel`) and its size (optional) | `spaces`: `12`, `18`, `24`, `30`, `42` |
 | `plan`, `opt` | Plan for later voltages (`plan=later`); leave out optional loads (`opt=0`) | optional |
-| `min3p`, `min1p`, `min120` | Explorer minimums (optional, only when above 0) | 0–36 |
+| `min3p`, `min1p`, `min120` | Explorer minimums (optional, only when above 0) | 0–42 |
 | `pack`, `sort` | Explorer display and table sort (optional, only when changed) | as in the dropdowns |
 | `inv` | Load inventory (optional), compactly encoded | written by the app |
 | `famps`, `flen`, `fload`, `fterm`, `fvd`, `fnccc` | Feeder breaker (A), run (m), load (A), termination (°C), max voltage drop (%), neutral counted (`1`); only when changed | as in the sizing inputs |
@@ -155,6 +174,7 @@ repository is private (private-repo Pages needs a paid GitHub plan).
 ```
 index.html          Page markup (Tailwind CSS via CDN)
 js/calculator.js    CEC tables and all calculation / rendering logic
+js/panel.js         Conductor-set and subpanel limits, breaker layout, size controls
 js/inventory.js     Load inventory: editing, circuit needs, auto-assign, checks, link encoding
 js/sizing.js        Feeder sizing and EMT capacity, with the code-table data
 js/permcharts.js    Line chart and combination maps for the mixes that fit

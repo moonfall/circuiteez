@@ -203,23 +203,12 @@
             </button>
           </div>
 
-          <!-- Conductor sets for a branch pull -->
-          <div class="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div class="text-xs font-semibold text-slate-200">Conductor sets if pulled as branch circuits</div>
-              <div class="text-[11px] text-slate-400 mt-0.5" id="mixSetsNote">Minimum for this mix: 3 sets</div>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button type="button" id="mixUseMinSets" onclick="useMinimumSets()" class="hidden px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 transition"></button>
-              <button type="button" onclick="adjustSets(-1)" aria-label="Decrease sets" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-slate-200 flex items-center justify-center transition">−</button>
-              <span id="mixSetsDisplay" class="w-16 text-center font-mono text-sm font-bold text-amber-300">3 Sets</span>
-              <button type="button" onclick="adjustSets(1)" aria-label="Increase sets" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 font-bold text-slate-200 flex items-center justify-center transition">+</button>
-            </div>
-          </div>
+          <!-- What limits the mix: conductor sets or subpanel size (js/panel.js) -->
+          <div class="pt-3 border-t border-slate-800" data-limit-box="full"></div>
 
           <!-- Theoretical Max Capacity Helper -->
           <div class="p-3 rounded-xl bg-slate-950/80 border border-slate-800/90 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
-            <span>Max 120V-only capacity with current pull:</span>
+            <span id="max120CapacityLabel">Max 120V-only capacity with current pull:</span>
             <span class="font-mono font-semibold text-slate-200" id="max120CapacityNote">9 circuits (MWBC) / 3 circuits (Dedicated)</span>
           </div>
           <button type="button" onclick="jumpToPermutations()"
@@ -258,7 +247,7 @@
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400">4. Mixes That Fit Your Conductor Sets</h2>
+            <h2 id="explorerTitle" class="text-sm font-bold uppercase tracking-wider text-amber-400">4. Mixes That Fit</h2>
           </div>
           <p class="text-xs text-slate-400 mt-1" id="permSubtitle">
             Every mix of 208V 3Ø, 208V 1Ø and 120V circuits that fits the conductor sets above. Click one to make it your circuit mix.
@@ -271,21 +260,23 @@
         </div>
       </div>
 
+      <div class="bg-slate-950 border border-slate-800 rounded-xl p-3.5" data-limit-box="full"></div>
+
       <!-- Filter & Sort Controls -->
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs">
         <div>
           <label for="permFilterMin3P" class="block text-[11px] font-mono text-slate-400 mb-1">Min 208V 3Ø circuits</label>
-          <input id="permFilterMin3P" type="number" min="0" max="36" step="1" value="0" inputmode="numeric" onchange="onPermFilterChange()"
+          <input id="permFilterMin3P" type="number" min="0" max="42" step="1" value="0" inputmode="numeric" onchange="onPermFilterChange()"
             class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono" />
         </div>
         <div>
           <label for="permFilterMin1P" class="block text-[11px] font-mono text-slate-400 mb-1">Min 208V 1Ø circuits</label>
-          <input id="permFilterMin1P" type="number" min="0" max="36" step="1" value="0" inputmode="numeric" onchange="onPermFilterChange()"
+          <input id="permFilterMin1P" type="number" min="0" max="42" step="1" value="0" inputmode="numeric" onchange="onPermFilterChange()"
             class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono" />
         </div>
         <div>
           <label for="permFilterMin120" class="block text-[11px] font-mono text-slate-400 mb-1">Min 120V circuits</label>
-          <input id="permFilterMin120" type="number" min="0" max="36" step="1" value="0" inputmode="numeric" onchange="onPermFilterChange()"
+          <input id="permFilterMin120" type="number" min="0" max="42" step="1" value="0" inputmode="numeric" onchange="onPermFilterChange()"
             class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono" />
         </div>
         <div>
@@ -298,7 +289,7 @@
         <div>
           <label for="permSortBy" class="block text-[11px] font-mono text-slate-400 mb-1">Sort table by</label>
           <select id="permSortBy" onchange="onPermFilterChange()" class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-1.5 text-slate-200 font-mono">
-            <option value="fill">Highest Wire Utilization</option>
+            <option value="fill">Most used up</option>
             <option value="most3p">Most 208V 3Ø Circuits</option>
             <option value="most120">Most 120V Circuits</option>
             <option value="fewestSlots">Fewest Breaker Slots</option>
@@ -317,14 +308,14 @@
       </div>
 
       <!-- Permutation maps: one grid per 208V 3Ø count (every mix, not just full ones) -->
-      <details class="group">
+      <details class="group" id="permGridsDetails">
         <summary class="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-400 hover:text-slate-200">Show grids of every combination by 208V 3Ø count</summary>
       <div class="space-y-2.5 mt-3">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
           <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">Combination Maps by 208V 3Ø Count</h3>
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-slate-400" aria-label="Map legend">
             <span class="flex items-center gap-1.5">
-              <span>Conductors used 0%</span>
+              <span>Used 0%</span>
               <span class="inline-block w-24 h-2.5 rounded-sm" style="background: linear-gradient(90deg, #92400e, #b45309, #d97706, #f59e0b, #fbbf24)"></span>
               <span>100%</span>
             </span>
@@ -358,8 +349,8 @@
               <th class="py-2.5 px-3">208V 1Ø</th>
               <th class="py-2.5 px-3">120V 1Ø</th>
               <th class="py-2.5 px-3">Total Circuits</th>
-              <th class="py-2.5 px-3">Hots / Neutrals Used</th>
-              <th class="py-2.5 px-3">Breaker Slots</th>
+              <th id="permColUsed" class="py-2.5 px-3">Hots / Neutrals Used</th>
+              <th id="permColOther" class="py-2.5 px-3">Breaker Slots</th>
               <th class="py-2.5 px-3 text-right">Action</th>
             </tr>
           </thead>
@@ -440,6 +431,7 @@
             </div>
             <!-- Quick Preset Pills -->
             <div class="grid grid-cols-6 gap-1.5" id="setsPresetGrid"></div>
+            <p id="setsAutoNote" class="hidden text-[11px] text-sky-300 mt-2"></p>
             <p class="text-[11px] text-slate-400 mt-2">
               Each set = <span class="text-rose-400 font-semibold">Phase A (Red)</span>, <span class="text-slate-200 font-semibold">Phase B (Black)</span>, <span class="text-sky-400 font-semibold">Phase C (Blue)</span> + <span class="text-slate-100 font-semibold">Neutral (White)</span>, plus 1 shared <span class="text-emerald-400 font-semibold">Bond (Green)</span>.
             </p>
@@ -611,11 +603,16 @@
       <p class="text-xs text-slate-400 mt-0.5">One 5-wire feeder (3 hots + neutral + bond) from a 3-pole breaker; your circuits start at the subpanel.</p>
     </div>
     <div>
+      <!-- Subpanel size -->
+      <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-3 mb-6">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400">B1. Subpanel Size (breaker spaces)</h2>
+        <div id="subpanelSizeControl" data-limit-box="size"></div>
+      </section>
       <!-- Subpanel feeder sizer -->
       <div id="feederSection" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg space-y-4 scroll-mt-40">
         <div>
           <div class="flex items-center gap-2 flex-wrap">
-            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400">B1. Feeder Size, Bond &amp; EMT (120/208V 3Ø, Copper T90)</h2>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-amber-400">B2. Feeder Size, Bond &amp; EMT (120/208V 3Ø, Copper T90)</h2>
           </div>
           <p class="text-xs text-slate-400 mt-1">
             Conductors, bond and EMT for a 5-wire feeder (3 hots + neutral + bond) to a workshop subpanel. Pick a row in the options table to compare.
@@ -745,11 +742,12 @@
       class="hidden mt-2 w-[80vw] max-w-xl rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-slate-200" />
   </div>
 
-  <script src="js/sizing.js?v=9"></script>
-  <script src="js/calculator.js?v=9"></script>
-  <script src="js/permcharts.js?v=9"></script>
-  <script src="js/inventory.js?v=9"></script>
-  <script src="js/share.js?v=9"></script>
-  <script src="js/main.js?v=9"></script>
+  <script src="js/sizing.js?v=11"></script>
+  <script src="js/calculator.js?v=11"></script>
+  <script src="js/panel.js?v=11"></script>
+  <script src="js/permcharts.js?v=11"></script>
+  <script src="js/inventory.js?v=11"></script>
+  <script src="js/share.js?v=11"></script>
+  <script src="js/main.js?v=11"></script>
 </body>
 </html>

@@ -33,6 +33,8 @@ const state = {
   mwbc: true,
   selectedEmtTrade: null, // null = auto-select minimum passing EMT
   activeView: 'circuits',
+  fitTo: 'sets',          // what limits the mix: 'sets' (branch pull) or 'panel' (subpanel); see js/panel.js
+  panelSpaces: 24,        // subpanel size used when fitTo is 'panel'
   planFor: 'now',         // which inventory voltages to plan circuits for: 'now' or 'later'
   includeOptional: true,  // count optional loads when working out circuit needs
   inventory: [], // named loads; see js/inventory.js
@@ -102,10 +104,10 @@ function useMinimumSets() {
   if (min <= 12) setSets(min);
 }
 
-// Explorer minimum inputs: whole numbers from 0 to 36; anything else reads as 0
+// Explorer minimum inputs: whole numbers from 0 to 42; anything else reads as 0
 function readMinFilter(id) {
   const n = parseInt(document.getElementById(id).value, 10);
-  return Number.isInteger(n) ? Math.max(0, Math.min(36, n)) : 0;
+  return Number.isInteger(n) ? Math.max(0, Math.min(42, n)) : 0;
 }
 
 function calculateBreakerSlots(c3p, c1p, c120, mwbc) {
@@ -131,38 +133,8 @@ function renderPermutations() {
   const packedMode = document.getElementById('permPackedMode').value;
   const sortBy = document.getElementById('permSortBy').value;
 
-  const allValid = [];
-  const max3p = Math.floor(availHots / 3);
-  for (let c3p = 0; c3p <= max3p; c3p++) {
-    const remHotsAfter3p = availHots - (c3p * 3);
-    const max1p = Math.floor(remHotsAfter3p / 2);
-    for (let c1p = 0; c1p <= max1p; c1p++) {
-      const remHots = remHotsAfter3p - (c1p * 2);
-      const max120ByNeutrals = state.mwbc ? availNeutrals * 3 : availNeutrals;
-      const max120 = Math.min(remHots, max120ByNeutrals);
-      for (let c120 = 0; c120 <= max120; c120++) {
-        if (c3p === 0 && c1p === 0 && c120 === 0) continue;
-        const hotsUsed = (c3p * 3) + (c1p * 2) + c120;
-        const neutralsUsed = state.mwbc ? Math.ceil(c120 / 3) : c120;
-        const canAdd3p = (hotsUsed + 3) <= availHots;
-        const canAdd1p = (hotsUsed + 2) <= availHots;
-        const next120Neutrals = state.mwbc ? Math.ceil((c120 + 1) / 3) : (c120 + 1);
-        const canAdd120 = (hotsUsed + 1) <= availHots && next120Neutrals <= availNeutrals;
-        const isMaxPacked = !canAdd3p && !canAdd1p && !canAdd120;
-
-        allValid.push({
-          c3p,
-          c1p,
-          c120,
-          totalCircuits: c3p + c1p + c120,
-          hotsUsed,
-          neutralsUsed,
-          isMaxPacked,
-          slots: calculateBreakerSlots(c3p, c1p, c120, state.mwbc)
-        });
-      }
-    }
-  }
+  const allValid = listValidMixes();
+  const panelMode = planningForSubpanel();
 
   const maxPackedCount = allValid.filter(p => p.isMaxPacked).length;
   document.getElementById('inlinePermCountBadge').textContent = `${maxPackedCount} full mixes ↓`;
@@ -182,24 +154,35 @@ function renderPermutations() {
     if (sortBy === 'most3p') return (b.c3p - a.c3p) || (b.c1p - a.c1p) || (b.c120 - a.c120);
     if (sortBy === 'most120') return (b.c120 - a.c120) || (b.c3p - a.c3p) || (b.c1p - a.c1p);
     if (sortBy === 'fewestSlots') return (a.slots - b.slots) || (b.totalCircuits - a.totalCircuits);
-    return ((b.hotsUsed + b.neutralsUsed) - (a.hotsUsed + a.neutralsUsed)) || (b.totalCircuits - a.totalCircuits);
+    return (b.used - a.used) || (b.totalCircuits - a.totalCircuits);
   });
 
-  document.getElementById('permSubtitle').textContent =
-    `Mixes that fit ${state.sets} set(s) (${availHots} hots, ${availNeutrals} neutrals) • MWBC ${state.mwbc ? 'on' : 'off'}. Click one to make it your circuit mix.`;
+  document.getElementById('explorerTitle').textContent = `4. Mixes That Fit ${limitName()}`;
+  document.getElementById('permSubtitle').textContent = panelMode
+    ? `Every mix whose breakers fit ${state.panelSpaces} spaces (${state.panelSpaces / 2} a side). Click one to make it your circuit mix.`
+    : `Mixes that fit ${availHots} hots and ${availNeutrals} neutrals • MWBC ${state.mwbc ? 'on' : 'off'}. Click one to make it your circuit mix.`;
+  document.getElementById('permColUsed').textContent = panelMode ? 'Spaces Used' : 'Hots / Neutrals Used';
+  document.getElementById('permColOther').textContent = panelMode ? 'Sets if Pulled' : 'Breaker Slots';
   document.getElementById('permTotalFoundBadge').textContent =
     `${filtered.length} shown (${maxPackedCount} full / ${allValid.length} total)` +
     (filtered.length > 150 ? ' • table lists first 150' : '');
 
   const tbody = document.getElementById('permutationsTableBody');
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="py-6 px-4 text-center text-slate-400">No mixes meet these minimums with ${state.sets} set(s). Add conductor sets or lower a minimum.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="py-6 px-4 text-center text-slate-400">No mixes meet these minimums in ${limitName()}. ${panelMode ? 'Choose a larger subpanel' : 'Add conductor sets'} or lower a minimum.</td></tr>`;
     return;
   }
 
   tbody.innerHTML = filtered.slice(0, 150).map(p => {
     const isCurrent = p.c3p === state.circuits.c208_3p && p.c1p === state.circuits.c208_1p && p.c120 === state.circuits.c120;
-    const recPanel = PANEL_SPACES.find(sp => sp >= Math.max(1, p.slots)) || 84;
+    const mix = { c208_3p: p.c3p, c208_1p: p.c1p, c120: p.c120 };
+    const usedCell = panelMode
+      ? `${p.slots}/${state.panelSpaces} spaces`
+      : `${p.hotsUsed}/${availHots} H • ${p.neutralsUsed}/${availNeutrals} N`;
+    const setsNeeded = minSetsFor(mix, state.mwbc);
+    const otherCell = panelMode
+      ? (setsNeeded > MAX_SETS ? `${setsNeeded} sets (too many)` : `${setsNeeded} set${setsNeeded === 1 ? '' : 's'}`)
+      : `${p.slots} slots (${minPanelFor(mix, state.mwbc)}-sp)`;
     return `
       <tr class="${isCurrent ? 'bg-amber-500/15' : 'hover:bg-slate-800/60'} transition">
         <td class="py-2.5 px-3 font-bold text-amber-300">${p.c3p}× 3Ø</td>
@@ -209,8 +192,8 @@ function renderPermutations() {
           ${p.totalCircuits}
           ${p.isMaxPacked ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Full</span>' : ''}
         </td>
-        <td class="py-2.5 px-3 text-slate-300">${p.hotsUsed}/${availHots} H • ${p.neutralsUsed}/${availNeutrals} N</td>
-        <td class="py-2.5 px-3 text-slate-300">${p.slots} slots (${recPanel}-sp)</td>
+        <td class="py-2.5 px-3 text-slate-300">${usedCell}</td>
+        <td class="py-2.5 px-3 text-slate-300">${otherCell}</td>
         <td class="py-2.5 px-3 text-right">
           <button type="button" onclick="loadPermutation(${p.c3p}, ${p.c1p}, ${p.c120})"
             class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
@@ -248,7 +231,7 @@ const SET_PRESETS = [3, 4, 5, 6, 8, 10];
 function renderSetPresetButtons() {
   const container = document.getElementById('setsPresetGrid');
   container.innerHTML = SET_PRESETS.map(num => {
-    const active = state.sets === num;
+    const active = effectiveSets() === num;
     return `
       <button type="button" onclick="setSets(${num})"
         class="py-1.5 px-1 rounded-lg border font-mono text-xs transition ${
@@ -263,6 +246,8 @@ function renderSetPresetButtons() {
 }
 
 function setSets(n) {
+  hideWarning();
+  state.fitTo = 'sets'; // choosing sets means planning around a branch pull
   state.sets = Math.max(1, Math.min(12, n));
   state.selectedEmtTrade = null;
   renderSetPresetButtons();
@@ -270,7 +255,7 @@ function setSets(n) {
 }
 
 function adjustSets(delta) {
-  setSets(state.sets + delta);
+  setSets(effectiveSets() + delta);
 }
 
 function setAwg(awg) {
@@ -280,27 +265,50 @@ function setAwg(awg) {
 }
 
 function toggleMwbc() {
+  hideWarning();
   state.mwbc = !state.mwbc;
   updateAll();
 }
 
-function selectEmtTrade(trade) {
-  state.selectedEmtTrade = trade;
+// Takes the metric code ("21"), not the trade size: trade sizes contain an
+// inch mark, which would end the onclick attribute early.
+function selectEmtSize(metricCode) {
+  const emt = EMT_SIZES.find(e => emtMetricCode(e) === String(metricCode));
+  if (!emt) return;
+  const hadFocus = document.getElementById('emtTableBody').contains(document.activeElement);
+  state.selectedEmtTrade = emt.trade;
   updateAll();
+  // The table was redrawn; keep keyboard focus on the chosen size
+  if (hadFocus) document.querySelector(`[data-emt="${metricCode}"]`)?.focus();
 }
 
 function adjustCircuit(type, delta) {
   const nextVal = Math.max(0, state.circuits[type] + delta);
   if (delta > 0) {
-    // Test if adding 1 more of this circuit fits within available hots & neutrals
+    // Test if adding 1 more of this circuit fits the subpanel or the conductor sets
     const testCircuits = { ...state.circuits, [type]: nextVal };
+    if (planningForSubpanel()) {
+      if (!fitsSubpanel(testCircuits, state.panelSpaces)) {
+        const poles = type === 'c208_3p' ? 3 : type === 'c208_1p' ? 2 : 1;
+        const now = calculateBreakerSlots(state.circuits.c208_3p, state.circuits.c208_1p, state.circuits.c120, state.mwbc);
+        showTemporaryWarning(
+          `Cannot add another ${CIRCUIT_TYPES[type].short} circuit`,
+          `It needs ${poles} ${poles === 1 ? 'space' : 'adjacent spaces on one side'}, and ${now} of the ${state.panelSpaces} spaces are used. Choose a larger subpanel or remove a circuit.`
+        );
+        return;
+      }
+      hideWarning();
+      state.circuits[type] = nextVal;
+      updateAll();
+      return;
+    }
     const req = computeConductorDemand(testCircuits, state.mwbc);
     const availHots = state.sets * 3;
     const availNeutrals = state.sets;
     if (req.hotsNeeded > availHots || req.neutralsNeeded > availNeutrals) {
       showTemporaryWarning(
         `Cannot add another ${type === 'c208_3p' ? '208V 3Ø' : type === 'c208_1p' ? '208V 1Ø' : '120V'} circuit`,
-        `Adding it requires ${req.hotsNeeded} hots & ${req.neutralsNeeded} neutrals, but ${state.sets} set(s) only provide ${availHots} hots & ${availNeutrals} neutrals. Add a conductor set, turn on MWBC, or compare a subpanel in step 2.`
+        `Adding it requires ${req.hotsNeeded} hots & ${req.neutralsNeeded} neutrals, but ${state.sets} set(s) only provide ${availHots} hots & ${availNeutrals} neutrals. Add a conductor set, turn on MWBC, or fit the circuits to a subpanel size instead.`
       );
       return;
     }
@@ -315,16 +323,16 @@ function applyPreset(name) {
   if (name === 'clear') {
     state.circuits = { c208_3p: 0, c208_1p: 0, c120: 0 };
   } else if (name === 'woodshop') {
-    if (state.sets < 3) state.sets = 3;
+    if (!planningForSubpanel() && state.sets < 3) state.sets = 3;
     state.mwbc = true;
     state.circuits = { c208_3p: 1, c208_1p: 1, c120: 4 };
   } else if (name === 'heavy3p') {
-    if (state.sets < 4) state.sets = 4;
+    if (!planningForSubpanel() && state.sets < 4) state.sets = 4;
     state.mwbc = true;
     state.circuits = { c208_3p: 2, c208_1p: 1, c120: 4 };
   } else if (name === 'max120') {
     state.mwbc = true;
-    state.circuits = { c208_3p: 0, c208_1p: 0, c120: state.sets * 3 };
+    state.circuits = { c208_3p: 0, c208_1p: 0, c120: planningForSubpanel() ? state.panelSpaces : state.sets * 3 };
   }
   state.selectedEmtTrade = null;
   renderSetPresetButtons();
@@ -358,7 +366,8 @@ function getCecDeratingFactor(cccCount) {
 }
 
 function updateAll() {
-  const totalSets = state.sets;
+  const panelMode = planningForSubpanel();
+  const totalSets = effectiveSets();
   const availHots = totalSets * 3;
   const availNeutrals = totalSets;
   const totalWiresInPipe = availHots + availNeutrals + 1; // +1 shared green bonding conductor
@@ -385,15 +394,13 @@ function updateAll() {
   btn12.setAttribute('aria-pressed', state.awg === 12 ? 'true' : 'false');
   btn10.setAttribute('aria-pressed', state.awg === 10 ? 'true' : 'false');
 
-  document.getElementById('mixSetsDisplay').textContent = `${totalSets} Set${totalSets === 1 ? '' : 's'}`;
-  const minSets = minSetsFor(state.circuits, state.mwbc);
-  document.getElementById('mixSetsNote').textContent = minSets > 12
-    ? `This mix needs ${minSets} sets, more than one pull can carry; see step 2 for a subpanel`
-    : `${totalSets * 3} hots, ${totalSets} neutrals • minimum for this mix: ${minSets} set${minSets === 1 ? '' : 's'}`;
-  const useMinBtn = document.getElementById('mixUseMinSets');
-  useMinBtn.classList.toggle('hidden', minSets === totalSets || minSets > 12);
-  useMinBtn.textContent = `Use ${minSets}`;
-  useMinBtn.title = `Change to ${minSets} set${minSets === 1 ? '' : 's'}, the fewest that carry this mix`;
+  renderLimitControls();
+  const setsAutoNote = document.getElementById('setsAutoNote');
+  setsAutoNote.classList.toggle('hidden', !panelMode);
+  const setsNeeded = minSetsFor(state.circuits, state.mwbc);
+  setsAutoNote.textContent = setsNeeded > MAX_SETS
+    ? `Your mix would need ${setsNeeded} sets as branch pulls. The figures here show ${MAX_SETS}, the most this planner puts in one pull, so not every circuit is carried.`
+    : 'You are planning for a subpanel, so this follows your mix with the fewest sets that carry it. Changing it switches step 1 back to conductor sets.';
 
   const mwbcBtn = document.getElementById('mwbcToggleBtn');
   mwbcBtn.setAttribute('aria-pressed', state.mwbc ? 'true' : 'false');
@@ -416,12 +423,24 @@ function updateAll() {
 
   const totalCircuits = state.circuits.c208_3p + state.circuits.c208_1p + state.circuits.c120;
   document.getElementById('activeCircuitsBadge').textContent = `${totalCircuits} Circuit${totalCircuits === 1 ? '' : 's'}`;
-  document.getElementById('max120CapacityNote').textContent = `${totalSets * 3} circuits (MWBC) / ${totalSets} circuits (Dedicated)`;
+  document.getElementById('max120CapacityLabel').textContent = panelMode ? 'Most 120V circuits in this subpanel:' : 'Max 120V-only capacity with current pull:';
+  document.getElementById('max120CapacityNote').textContent = panelMode
+    ? `${state.panelSpaces} circuits`
+    : `${totalSets * 3} circuits (MWBC) / ${totalSets} circuits (Dedicated)`;
 
   // Check if reducing sets left current circuits over-capacity
   const demand = computeConductorDemand(state.circuits, state.mwbc);
   const isOverCapacity = demand.hotsNeeded > availHots || demand.neutralsNeeded > availNeutrals;
-  if (isOverCapacity) {
+  if (panelMode) {
+    if (!fitsSubpanel(state.circuits, state.panelSpaces)) {
+      const min = minSubpanelFor(state.circuits);
+      showTemporaryWarning(
+        `Circuit mix doesn't fit ${aSpace(state.panelSpaces)} subpanel`,
+        min ? `It needs at least ${aSpace(min)} panel. Choose a larger size or remove circuits.`
+          : `It needs more than ${SUBPANEL_SPACES[SUBPANEL_SPACES.length - 1]} spaces. Remove circuits, or split them between two panels.`
+      );
+    }
+  } else if (isOverCapacity) {
     showTemporaryWarning(
       'Current Circuit Mix Exceeds Available Conductors',
       `Your active circuits require ${demand.hotsNeeded} hots & ${demand.neutralsNeeded} neutrals, but ${totalSets} set(s) only provide ${availHots} hots & ${availNeutrals} neutrals.`
@@ -597,12 +616,12 @@ function updateAll() {
     const isMinRec = e.trade === minPassingEmt.trade;
     const isPreviewing = e.trade === previewEmt.trade;
     return `
-      <tr onclick="selectEmtTrade('${e.trade}')"
+      <tr onclick="selectEmtSize('${emtMetricCode(e)}')"
         class="cursor-pointer transition ${
           isPreviewing ? 'bg-amber-500/15' : 'hover:bg-slate-800/60'
         }">
         <td class="py-2 px-2 font-bold text-slate-200">
-          ${e.trade} <span class="text-slate-400 font-normal">(${e.metric})</span>
+          <button type="button" data-emt="${emtMetricCode(e)}" aria-pressed="${isPreviewing}" class="font-bold text-left">${e.trade} <span class="text-slate-400 font-normal">(${e.metric})</span></button>
           ${isMinRec ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">MIN</span>' : ''}
         </td>
         <td class="py-2 px-2 text-slate-300">${e.totalAreaMm2} mm²</td>
@@ -656,40 +675,6 @@ function updateAll() {
     `${spareHots} spare hot${spareHots === 1 ? '' : 's'}, ${spareNeutrals} spare neutral${spareNeutrals === 1 ? '' : 's'}`;
 
   // 4. Subpanel Breaker Slots & 3-Phase Panelboard Schedule
-  const breakers = [];
-  let totalSlotsUsed = 0;
-  const pillSummary = [];
-
-  // 208V 3Ø -> 3-pole breakers
-  for (let i = 0; i < state.circuits.c208_3p; i++) {
-    breakers.push({
-      poles: 3,
-      title: `208V 3Ø #${i + 1}`,
-      loads: loadNamesFor('c208_3p', i + 1).join(', '),
-      subtitle: '3-Pole Breaker (A-B-C)',
-      style: 'bg-amber-500/15 border-amber-500/50 text-amber-200'
-    });
-  }
-  if (state.circuits.c208_3p > 0) {
-    totalSlotsUsed += state.circuits.c208_3p * 3;
-    pillSummary.push(`${state.circuits.c208_3p}× 3-Pole (3Ø)`);
-  }
-
-  // 208V 1Ø -> 2-pole breakers
-  for (let i = 0; i < state.circuits.c208_1p; i++) {
-    breakers.push({
-      poles: 2,
-      title: `208V 1Ø #${i + 1}`,
-      loads: loadNamesFor('c208_1p', i + 1).join(', '),
-      subtitle: '2-Pole Breaker',
-      style: 'bg-purple-500/15 border-purple-500/50 text-purple-200'
-    });
-  }
-  if (state.circuits.c208_1p > 0) {
-    totalSlotsUsed += state.circuits.c208_1p * 2;
-    pillSummary.push(`${state.circuits.c208_1p}× 2-Pole (208V)`);
-  }
-
   // Loads on a multi-wire breaker, labelled by circuit: "#4 Lights • #5 Bench"
   function groupLoads(start, size) {
     const parts = [];
@@ -700,64 +685,71 @@ function updateAll() {
     return parts.join(' • ');
   }
 
-  // 120V circuits -> 3-pole common-trip MWBC breakers or 1-pole breakers
-  if (state.circuits.c120 > 0) {
-    if (state.mwbc) {
-      const fullGroups = Math.floor(state.circuits.c120 / 3);
-      const rem = state.circuits.c120 % 3;
-      for (let g = 0; g < fullGroups; g++) {
-        const start = g * 3 + 1;
-        breakers.push({
-          poles: 3,
-          title: `120V MWBC #${start}–${start + 2}`,
-          loads: groupLoads(start, 3),
-          subtitle: '3-Pole Common-Trip (A+B+C)',
-          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
-        });
-      }
-      totalSlotsUsed += fullGroups * 3;
-      if (fullGroups > 0) pillSummary.push(`${fullGroups}× 3-Pole MWBC`);
-
-      if (rem === 2) {
-        const start = fullGroups * 3 + 1;
-        breakers.push({
-          poles: 2,
-          title: `120V MWBC #${start}–${start + 1}`,
-          loads: groupLoads(start, 2),
-          subtitle: '2-Pole Common-Trip',
-          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
-        });
-        totalSlotsUsed += 2;
-        pillSummary.push(`1× 2-Pole MWBC`);
-      } else if (rem === 1) {
-        const num = fullGroups * 3 + 1;
-        breakers.push({
-          poles: 1,
-          title: `120V #${num}`,
-          loads: loadNamesFor('c120', num).join(', '),
-          subtitle: '1-Pole Breaker',
-          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
-        });
-        totalSlotsUsed += 1;
-        pillSummary.push(`1× 1-Pole (120V)`);
-      }
-    } else {
-      for (let i = 0; i < state.circuits.c120; i++) {
-        breakers.push({
-          poles: 1,
-          title: `120V #${i + 1}`,
-          loads: loadNamesFor('c120', i + 1).join(', '),
-          subtitle: '1-Pole Dedicated N',
-          style: 'bg-sky-500/15 border-sky-500/50 text-sky-200'
-        });
-      }
-      totalSlotsUsed += state.circuits.c120;
-      pillSummary.push(`${state.circuits.c120}× 1-Pole (120V)`);
+  // splitGroups: how many multi-wire groups (from the last) go on single-pole
+  // breakers with their own neutrals, to use up scattered single spaces
+  function buildBreakers(splitGroups) {
+    const list = [];
+    for (let i = 1; i <= state.circuits.c208_3p; i++) {
+      list.push({
+        poles: 3, kind: '3-Pole (3Ø)', title: `208V 3Ø #${i}`,
+        loads: loadNamesFor('c208_3p', i).join(', '), subtitle: '3-Pole Breaker (A-B-C)',
+        style: 'bg-amber-500/15 border-amber-500/50 text-amber-200'
+      });
     }
+    for (let i = 1; i <= state.circuits.c208_1p; i++) {
+      list.push({
+        poles: 2, kind: '2-Pole (208V)', title: `208V 1Ø #${i}`,
+        loads: loadNamesFor('c208_1p', i).join(', '), subtitle: '2-Pole Breaker',
+        style: 'bg-purple-500/15 border-purple-500/50 text-purple-200'
+      });
+    }
+    const c120 = state.circuits.c120;
+    const style = 'bg-sky-500/15 border-sky-500/50 text-sky-200';
+    const single = (n, subtitle) => list.push({
+      poles: 1, kind: '1-Pole (120V)', title: `120V #${n}`,
+      loads: loadNamesFor('c120', n).join(', '), subtitle, style
+    });
+    if (!state.mwbc) {
+      for (let n = 1; n <= c120; n++) single(n, '1-Pole Dedicated N');
+      return list;
+    }
+    const groups = [];
+    for (let n = 1; n <= c120; n += 3) groups.push([n, Math.min(3, c120 - n + 1)]);
+    const keep = groups.filter(g => g[1] > 1).length - splitGroups;
+    groups.forEach(([start, size], g) => {
+      if (size === 1) return single(start, '1-Pole Breaker');
+      if (g >= keep) {
+        for (let n = start; n < start + size; n++) single(n, '1-Pole, own neutral');
+        return;
+      }
+      list.push({
+        poles: size, kind: `${size}-Pole MWBC`, title: `120V MWBC #${start}–${start + size - 1}`,
+        loads: groupLoads(start, size),
+        subtitle: size === 3 ? '3-Pole Common-Trip (A+B+C)' : '2-Pole Common-Trip', style
+      });
+    });
+    return list;
   }
 
-  const recPanelSpaces = PANEL_SPACES.find(sp => sp >= Math.max(1, totalSlotsUsed)) || 84;
-  const sparePanelSlots = recPanelSpaces - totalSlotsUsed;
+  // Smallest panel for the mix, and the size actually drawn in the schedule
+  const recPanelSpaces = minPanelFor(state.circuits, state.mwbc);
+  const shownSpaces = panelMode ? state.panelSpaces : recPanelSpaces;
+  let breakers = buildBreakers(0);
+  let layout = layoutBreakers(breakers, shownSpaces);
+  if (!layout && panelMode && state.mwbc) {
+    const groupCount = breakers.filter(b => b.kind.includes('MWBC')).length;
+    for (let split = 1; split <= groupCount && !layout; split++) {
+      breakers = buildBreakers(split);
+      layout = layoutBreakers(breakers, shownSpaces);
+    }
+  }
+  const panelFits = layout !== null;
+  if (!panelFits) breakers = buildBreakers(0);
+  const totalSlotsUsed = breakers.reduce((sum, b) => sum + b.poles, 0);
+  const pillSummary = [...new Set(breakers.map(b => b.kind))]
+    .map(kind => `${breakers.filter(b => b.kind === kind).length}× ${kind}`);
+  const sparePanelSlots = Math.max(0, shownSpaces - totalSlotsUsed);
+  const spareMinSlots = Math.max(0, recPanelSpaces - totalSlotsUsed);
 
   // Update KPI 1: Circuits & Breaker Slots
   document.getElementById('kpiPanelBadge').textContent = `${recPanelSpaces}-Space 3Ø`;
@@ -765,7 +757,7 @@ function updateAll() {
   document.getElementById('kpiTotalSlots').textContent = `${totalSlotsUsed} Slot${totalSlotsUsed === 1 ? '' : 's'}`;
   document.getElementById('kpiSlotsBar').style.width = `${Math.min(100, Math.round((totalSlotsUsed / recPanelSpaces) * 100))}%`;
   document.getElementById('kpiPanelSubnote').textContent =
-    `Min ${recPanelSpaces}-space 120/208V 3Ø panel (${sparePanelSlots} spare slots)`;
+    `Min ${recPanelSpaces}-space 120/208V 3Ø panel (${spareMinSlots} spare slots)`;
 
   // Breaker summary pills
   const pillsContainer = document.getElementById('breakerSummaryPills');
@@ -775,7 +767,7 @@ function updateAll() {
     : `<span class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-500">0 Breaker Slots Used</span>`;
 
   // Build 2-Column Odd/Even 3-Phase Panelboard Diagram
-  const rowsPerCol = recPanelSpaces / 2;
+  const rowsPerCol = shownSpaces / 2;
   const leftBus = Array.from({ length: rowsPerCol }, (_, r) => ({
     slot: r * 2 + 1,
     phase: PHASES[r % 3],
@@ -791,32 +783,21 @@ function updateAll() {
     skip: false
   }));
 
-  function placeInBus(bus, brk) {
-    for (let r = 0; r <= bus.length - brk.poles; r++) {
-      let free = true;
-      for (let k = 0; k < brk.poles; k++) {
-        if (bus[r + k].breaker || bus[r + k].skip) {
-          free = false;
-          break;
-        }
-      }
-      if (free) {
-        bus[r].breaker = brk;
-        bus[r].span = brk.poles;
-        for (let k = 1; k < brk.poles; k++) bus[r + k].skip = true;
-        return true;
-      }
+  const fillBus = (bus, list) => {
+    let r = 0;
+    for (const brk of list) {
+      bus[r].breaker = brk;
+      bus[r].span = brk.poles;
+      for (let k = 1; k < brk.poles; k++) bus[r + k].skip = true;
+      r += brk.poles;
     }
-    return false;
+  };
+  if (panelFits) {
+    fillBus(leftBus, layout.left);
+    fillBus(rightBus, layout.right);
   }
 
-  breakers.forEach((brk, idx) => {
-    const firstTry = idx % 2 === 0 ? leftBus : rightBus;
-    const secondTry = idx % 2 === 0 ? rightBus : leftBus;
-    if (!placeInBus(firstTry, brk)) placeInBus(secondTry, brk);
-  });
-
-  document.getElementById('panelDiagramTitle').textContent = `120/208V 3Ø 4-Wire Panelboard (${recPanelSpaces} Spaces)`;
+  document.getElementById('panelDiagramTitle').textContent = `120/208V 3Ø 4-Wire ${panelMode ? 'Subpanel' : 'Panelboard'} (${shownSpaces} Spaces)`;
   document.getElementById('panelDiagramStats').textContent = `${totalSlotsUsed} Used Slots • ${sparePanelSlots} Spare Slots`;
 
   function renderBusColumn(bus, heading) {
@@ -863,8 +844,9 @@ function updateAll() {
     return html;
   }
 
-  document.getElementById('panelboardColumns').innerHTML =
-    renderBusColumn(leftBus, 'Odd Spaces (Left Bus)') +
+  document.getElementById('panelboardColumns').innerHTML = !panelFits
+    ? `<p class="md:col-span-2 py-6 px-4 text-center text-xs text-rose-300">This mix needs ${totalSlotsUsed} spaces and doesn't fit ${shownSpaces}. Choose a larger subpanel or remove circuits.</p>`
+    : renderBusColumn(leftBus, 'Odd Spaces (Left Bus)') +
     renderBusColumn(rightBus, 'Even Spaces (Right Bus)');
 
   // 5. Subpanel Breakpoint Advisory & Comparison Table
@@ -894,7 +876,8 @@ function updateAll() {
     [state.circuits.c208_3p > 0, vd3p, '3Ø']
   ].filter(([present, pct]) => present && pct > 3).sort((a, b) => b[1] - a[1])[0];
   if (worstVd) reasons.push(`#${spec.awg} ${worstVd[2]} circuits drop ${worstVd[1].toFixed(1)}% over ${state.feeder.lengthM} m`);
-  if (totalSets >= 5) reasons.push(`${totalSets} sets means ${totalWiresInPipe} conductors in one EMT`);
+  if (setsNeeded > MAX_SETS) reasons.push(`this mix needs ${setsNeeded} conductor sets, more than one pull carries`);
+  else if (totalSets >= 5) reasons.push(`${totalSets} sets means ${totalWiresInPipe} conductors in one EMT`);
   if (totalSlotsUsed >= 12) reasons.push(`${totalSlotsUsed} breaker spaces needed in the main panel`);
   const subpanelBetter = reasons.length > 0;
   const advisoryBox = document.getElementById('subpanelAdvisoryBox');
@@ -903,7 +886,7 @@ function updateAll() {
     document.getElementById('subpanelAdvisoryTitle').textContent =
       `A subpanel is worth considering: ${reasons.join('; ')}`;
     document.getElementById('subpanelAdvisoryText').textContent =
-      `Pulling ${totalSets} branch set${totalSets === 1 ? '' : 's'} needs ${totalWiresInPipe} conductors in ${minPassingEmt.trade} (${minPassingEmt.metric}) EMT and ${totalSlotsUsed} breaker spaces back in the main panel. A single 5-wire 3-phase feeder (3 hots + neutral + bond; ${feederEmt}) uses 3 spaces in the main panel and puts a ${recPanelSpaces}-space 3Ø subpanel in the workshop.` +
+      `Pulling ${totalSets} branch set${totalSets === 1 ? '' : 's'} needs ${totalWiresInPipe} conductors in ${minPassingEmt.trade} (${minPassingEmt.metric}) EMT and ${totalSlotsUsed} breaker spaces back in the main panel. A single 5-wire 3-phase feeder (3 hots + neutral + bond; ${feederEmt}) uses 3 spaces in the main panel and puts ${aSpace(shownSpaces)} 3Ø subpanel in the workshop.` +
       (worstVd ? ` To keep branch pulls instead, larger wire brings the voltage drop down.` : '');
   } else {
     advisoryBox.classList.add('hidden');
@@ -926,7 +909,7 @@ function updateAll() {
   document.getElementById('comparisonTableBody').innerHTML = `
     <tr>
       <td class="py-2.5 px-3 font-medium text-slate-300">Conductors in Pipe</td>
-      <td class="py-2.5 px-3 font-mono text-slate-200">${totalWiresInPipe} wires (${availHots}H + ${availNeutrals}N + 1G)</td>
+      <td class="py-2.5 px-3 font-mono text-slate-200">${totalWiresInPipe} wires (${availHots}H + ${availNeutrals}N + 1G)${setsNeeded > totalSets ? `<div class="text-[11px] text-rose-300 font-sans mt-0.5">Not enough: this mix needs ${setsNeeded} sets, so the Option A figures cover only part of it</div>` : ''}</td>
       <td class="py-2.5 px-3 font-mono text-amber-300">5 wires (3H + 1N + 1G)</td>
     </tr>
     <tr>
@@ -954,7 +937,7 @@ function updateAll() {
     <tr>
       <td class="py-2.5 px-3 font-medium text-slate-300">Future Expansion</td>
       <td class="py-2.5 px-3 text-slate-400">Limited to ${spareHots} spare hot(s) in pipe</td>
-      <td class="py-2.5 px-3 text-slate-200">${sparePanelSlots} open spaces right in your workshop</td>
+      <td class="py-2.5 px-3 text-slate-200">${panelFits ? `${sparePanelSlots} open spaces in ${aSpace(shownSpaces)} subpanel` : `Mix doesn't fit ${aSpace(shownSpaces)} subpanel`}</td>
     </tr>
   `;
 

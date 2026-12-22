@@ -133,14 +133,30 @@ function setIncludeOptional(on) {
   updateAll();
 }
 
-// Make the circuit mix exactly what the loads need, adding conductor sets
-// if the current pull can't carry it.
+// Make the circuit mix exactly what the loads need, adding conductor sets (or
+// moving to a larger subpanel) if the current limit can't carry it.
 function applyInventoryMix() {
   const { needs } = inventoryNeeds(state.planFor);
+  if (planningForSubpanel()) {
+    const min = minSubpanelFor(needs);
+    if (!min) {
+      showTemporaryWarning('Too many circuits for one subpanel',
+        `These loads don't fit ${aSpace(SUBPANEL_SPACES[SUBPANEL_SPACES.length - 1])} panel. The mix was not changed.`);
+      scrollToSection('mixSection');
+      return;
+    }
+    hideWarning();
+    const grew = min > state.panelSpaces;
+    if (grew) state.panelSpaces = min;
+    state.circuits = { ...needs };
+    updateAll();
+    showShareToast(`Circuit mix set to ${describeMix(needs)}.${grew ? ` Subpanel enlarged to ${min} spaces to fit.` : ''}`);
+    return;
+  }
   const minSets = minSetsFor(needs, state.mwbc);
   if (minSets > 12) {
     showTemporaryWarning('Too many circuits for one branch pull',
-      `These loads need ${minSets} conductor sets; one EMT pull carries up to 12. The mix was not changed. Turn on MWBC, or plan a subpanel in step 2.`);
+      `These loads need ${minSets} conductor sets; one EMT pull carries up to 12. The mix was not changed. Turn on MWBC, or fit the circuits to a subpanel size instead.`);
     scrollToSection('mixSection');
     return;
   }
@@ -250,7 +266,7 @@ function renderInventoryNeeds() {
     </div>
     <div class="flex flex-wrap items-center gap-2">
       ${CIRCUIT_TYPE_ORDER.map(chip).join('')}
-      <span class="text-[11px] text-slate-400 font-mono">→ ${slots} breaker spaces • ${minSets > 12 ? `${minSets} sets: too many for one pull` : `${minSets} conductor set${minSets === 1 ? '' : 's'} as branch pulls`}</span>
+      <span class="text-[11px] text-slate-400 font-mono">→ ${slots} breaker spaces (${minPanelFor(needs, state.mwbc)}-space panel) • ${minSets > 12 ? `${minSets} sets: too many for one pull` : `${minSets} conductor set${minSets === 1 ? '' : 's'} as branch pulls`}</span>
     </div>
     <p class="text-[11px] text-slate-400">
       One circuit per dedicated load${pooled.length ? `; ${pooled.join(' and ')} loads share one circuit${pooled.length > 1 ? ' per voltage' : ''} (add more if they run at the same time)` : ''}.
@@ -493,7 +509,7 @@ function decodeInventory(encoded) {
     const match = typeof assign === 'string' && /^([123])(\d{1,2})$/.exec(assign);
     if (match) {
       const n = parseInt(match[2], 10);
-      if (n >= 1 && n <= 36) item.assign = { type: CODE_TO_TYPE[match[1]], n };
+      if (n >= 1 && n <= 42) item.assign = { type: CODE_TO_TYPE[match[1]], n };
     }
     items.push(item);
   }

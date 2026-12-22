@@ -1,7 +1,7 @@
 // Permutation maps: one small grid per 208V 3Ø count (small multiples).
 // Across: 208V 1Ø circuits. Up: 120V circuits. Every panel shares the same
 // scale so they line up. A filled cell is a combination that fits, shaded by
-// how much of the pulled conductor bundle it uses; a dot marks "full"
+// how much of the conductor bundle (or subpanel) it uses; a dot marks "full"
 // (nothing else fits) and a white ring marks the current plan.
 
 // One-hue amber ramp, low → high use (Tailwind amber 800 → 400). Checked with
@@ -34,20 +34,30 @@ function tickStep(maxValue) {
 
 // Saved per render so the tooltip can describe any cell
 let permChartContext = null;
+let permGridsLast = null;
+
+// Largest count of each circuit type among the mixes, for the chart scales
+function mixExtents(mixes) {
+  const top = key => mixes.reduce((m, p) => Math.max(m, p[key]), 0);
+  return { max3p: top('c3p'), maxC1p: top('c1p'), max120: top('c120') };
+}
 
 function renderPermutationCharts(allValid, filters) {
   const container = document.getElementById('permChartsGrid');
-  const availHots = state.sets * 3;
-  const availNeutrals = state.sets;
-  const max3p = Math.floor(availHots / 3);
-  const maxC1p = Math.floor(availHots / 2);
-  const max120 = Math.min(availHots, state.mwbc ? availNeutrals * 3 : availNeutrals);
+  const { max3p, maxC1p, max120 } = mixExtents(allValid);
   const cols = maxC1p + 1;
   const rows = max120 + 1;
 
   const byKey = new Map(allValid.map(p => [`${p.c3p},${p.c1p},${p.c120}`, p]));
   const passesFilters = p => p.c3p >= filters.min3p && p.c1p >= filters.min1p && p.c120 >= filters.min120;
-  permChartContext = { byKey, availHots, availNeutrals, passesFilters };
+  permChartContext = { byKey, passesFilters };
+
+  // Thousands of cells: only draw them while the section is open
+  permGridsLast = { allValid, filters };
+  if (!document.getElementById('permGridsDetails').open) {
+    container.innerHTML = '';
+    return;
+  }
 
   const cell = Math.max(7, Math.min(18, Math.floor(200 / Math.max(cols, rows))));
   const left = 30;
@@ -73,10 +83,9 @@ function renderPermutationCharts(allValid, filters) {
         const y = top + (max120 - c120) * cell;
         const p = byKey.get(`${c3p},${c1p},${c120}`);
         if (p) {
-          const used = (p.hotsUsed + p.neutralsUsed) / (availHots + availNeutrals);
           const faded = !passesFilters(p);
           marks += `<rect x="${x + 1}" y="${y + 1}" width="${cell - 2}" height="${cell - 2}" rx="2"
-            fill="${rampColor(used)}" opacity="${faded ? 0.25 : 1}" />`;
+            fill="${rampColor(p.used)}" opacity="${faded ? 0.25 : 1}" />`;
           if (p.isMaxPacked) {
             marks += `<circle cx="${x + cell / 2}" cy="${y + cell / 2}" r="${Math.max(1.6, cell * 0.17).toFixed(1)}"
               fill="${PERM_FULL_DOT.fill}" stroke="${PERM_FULL_DOT.stroke}" stroke-width="0.8" opacity="${faded ? 0.4 : 1}" />`;
@@ -129,17 +138,24 @@ function describePermCell(c3p, c1p, c120) {
   if (!p) {
     if (c3p + c1p + c120 === 0) return { title, lines: ['No circuits'] };
     const hots = c3p * 3 + c1p * 2 + c120;
+    if (planningForSubpanel()) {
+      return { title, lines: [hots > state.panelSpaces
+        ? `Doesn't fit: needs ${hots} spaces (have ${state.panelSpaces})`
+        : `Doesn't fit: ${hots} spaces, but not enough adjacent ones on each side`] };
+    }
     const neutrals = state.mwbc ? Math.ceil(c120 / 3) : c120;
     const short = [];
-    if (hots > ctx.availHots) short.push(`${hots} hots (have ${ctx.availHots})`);
-    if (neutrals > ctx.availNeutrals) short.push(`${neutrals} neutrals (have ${ctx.availNeutrals})`);
+    if (hots > state.sets * 3) short.push(`${hots} hots (have ${state.sets * 3})`);
+    if (neutrals > state.sets) short.push(`${neutrals} neutrals (have ${state.sets})`);
     return { title, lines: [`Doesn't fit: needs ${short.join(' and ')}`] };
   }
-  const used = Math.round(((p.hotsUsed + p.neutralsUsed) / (ctx.availHots + ctx.availNeutrals)) * 100);
-  const lines = [
-    `${used}% of conductors used`,
-    `Hots ${p.hotsUsed}/${ctx.availHots} · Neutrals ${p.neutralsUsed}/${ctx.availNeutrals} · ${p.slots} breaker slots`
-  ];
+  const used = Math.round(p.used * 100);
+  const lines = planningForSubpanel()
+    ? [`${p.slots} of ${state.panelSpaces} spaces used (${used}%)`]
+    : [
+        `${used}% of conductors used`,
+        `Hots ${p.hotsUsed}/${state.sets * 3} · Neutrals ${p.neutralsUsed}/${state.sets} · ${p.slots} breaker slots`
+      ];
   if (p.isMaxPacked) lines.push('Full: no other circuit fits');
   const isCurrent = c3p === state.circuits.c208_3p && c1p === state.circuits.c208_1p && c120 === state.circuits.c120;
   if (isCurrent) lines.push('Current plan');
@@ -190,6 +206,9 @@ function hidePermTooltip() {
 
 function initPermutationCharts() {
   const container = document.getElementById('permChartsGrid');
+  document.getElementById('permGridsDetails').addEventListener('toggle', () => {
+    if (permGridsLast) renderPermutationCharts(permGridsLast.allValid, permGridsLast.filters);
+  });
   container.addEventListener('pointermove', e => {
     const hit = e.target.closest('.perm-hit');
     if (!hit) return hidePermTooltip();
@@ -254,10 +273,7 @@ function renderFrontierChart(allValid, filters) {
   const wrap = document.getElementById('permFrontier');
   const legend = document.getElementById('permFrontierLegend');
   const ctx = permChartContext;
-  const availHots = state.sets * 3;
-  const max3p = Math.floor(availHots / 3);
-  const maxC1p = Math.floor(availHots / 2);
-  const max120 = Math.min(availHots, state.mwbc ? state.sets * 3 : state.sets);
+  const { max3p, maxC1p, max120 } = mixExtents(allValid);
 
   const W = Math.max(320, Math.floor(wrap.clientWidth || 720));
   const H = 380;
