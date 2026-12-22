@@ -137,6 +137,22 @@ breaker or list different sizes, and breakers above the usual limit for the bran
 checked on a circuit wired for a load's later voltage. Assigned names appear on the
 panel schedule and as tooltips on the conductor map.
 
+## Groups on different panels
+
+Groups can sit on different subpanels. In the group table, use the **Panel** list to move one
+group, or **Plan each group on its own subpanel** to split them all. A switcher then appears
+at the top of every step, showing each panel's spaces, load against its feeder, and problems.
+
+Each panel has its own circuit mix, subpanel size, conductor sets, wire size, MWBC setting,
+conduit, feeder and explorer filters. Everything on screen, including the load list, is for
+the panel you've picked. The switcher also shows the total for all panels together. New
+panels start with the current panel's wire, MWBC and feeder settings.
+
+Moving a group takes its circuits and assignments with it, enlarging the new panel if needed.
+Circuits it shared with a group that stays are kept on the old panel, and matching ones are
+added to the new one. When splitting, the group needing the most breaker spaces stays put,
+along with any spare circuits. A panel can be removed once it has no loads.
+
 ## Pull vs subpanel, and feeder sizing
 
 Step 2 starts with the comparison. A subpanel is recommended when any of these hold:
@@ -189,6 +205,7 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `plan`, `opt` | Plan for later voltages (`plan=later`); leave out optional loads (`opt=0`) | optional |
 | `min3p`, `min1p`, `min120` | Explorer minimums (optional, only when above 0) | 0–42 |
 | `pack`, `sort` | Explorer display and table sort (optional, only when changed) | as in the dropdowns |
+| `panels` | Settings of every panel, compactly encoded; the other settings then describe the panel on screen (optional) | written by the app |
 | `xgrp` | A load group left out of the figures (optional, repeatable) | group name |
 | `inv` | Load inventory (optional), compactly encoded | written by the app |
 | `famps`, `flen`, `fload`, `fterm`, `fvd`, `fnccc` | Feeder breaker (A), run (m), load (A), termination (°C), max voltage drop (%), neutral counted (`1`); only when changed | as in the sizing inputs |
@@ -213,6 +230,7 @@ repository is private (private-repo Pages needs a paid GitHub plan).
 index.html          Page markup (Tailwind CSS via CDN)
 js/calculator.js    CEC tables and all calculation / rendering logic
 js/panel.js         Conductor-set and subpanel limits, breaker layout, size controls
+js/subpanels.js     Groups on different panels: per-panel settings, moving groups, switcher
 js/inventory.js     Load inventory: editing, circuit needs, auto-assign, checks, link encoding
 js/sizing.js        Feeder sizing and EMT capacity, with the code-table data
 js/permcharts.js    Line chart and combination maps for the mixes that fit

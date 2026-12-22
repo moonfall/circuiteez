@@ -38,6 +38,8 @@ const state = {
   planFor: 'now',         // which inventory voltages to plan circuits for: 'now' or 'later'
   excludedGroups: [],     // load groups left out of the circuit and load figures
   includeOptional: true,  // count optional loads when working out circuit needs
+  panels: [{ name: '', groups: [], saved: null }], // see js/subpanels.js
+  activePanel: 0,
   inventory: [], // named loads; see js/inventory.js
   feeder: { ...FEEDER_DEFAULTS }, // subpanel feeder inputs; see js/sizing.js
   circuits: {
@@ -107,7 +109,11 @@ function useMinimumSets() {
 
 // Explorer minimum inputs: whole numbers from 0 to 42; anything else reads as 0
 function readMinFilter(id) {
-  const n = parseInt(document.getElementById(id).value, 10);
+  return parseMinFilter(document.getElementById(id).value);
+}
+
+function parseMinFilter(value) {
+  const n = parseInt(value, 10);
   return Number.isInteger(n) ? Math.max(0, Math.min(42, n)) : 0;
 }
 
@@ -367,6 +373,7 @@ function getCecDeratingFactor(cccCount) {
 }
 
 function updateAll() {
+  normalizePanels();
   const panelMode = planningForSubpanel();
   const totalSets = effectiveSets();
   const availHots = totalSets * 3;

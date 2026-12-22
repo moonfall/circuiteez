@@ -42,10 +42,9 @@ function emtMetricCode(emt) {
   return emt.metric.replace(/\D/g, '');
 }
 
-function applyStateFromUrl(search = window.location.search) {
-  const params = new URLSearchParams(search);
-  if ([...params.keys()].length === 0) return false;
-
+// Settings that belong to one panel. Reads into `state`, and returns the
+// explorer inputs as { id: value } for the caller to apply.
+function readPanelParams(params) {
   const sets = parseIntInRange(params.get('sets'), SHARE_LIMITS.minSets, SHARE_LIMITS.maxSets);
   if (sets !== null) state.sets = sets;
 
@@ -63,31 +62,9 @@ function applyStateFromUrl(search = window.location.search) {
   const emt = EMT_SIZES.find(e => emtMetricCode(e) === params.get('emt'));
   state.selectedEmtTrade = emt ? emt.trade : null;
 
-  for (const [key, id] of SHARE_MIN_INPUTS) {
-    const n = parseIntInRange(params.get(key), 0, SHARE_LIMITS.maxCircuits);
-    if (n !== null) document.getElementById(id).value = n;
-  }
-
-  for (const [key, id] of SHARE_SELECTS) {
-    const value = params.get(key);
-    const select = document.getElementById(id);
-    if (value !== null && [...select.options].some(o => o.value === value)) {
-      select.value = value;
-    }
-  }
-
-  const view = params.get('view');
-  if (VIEWS[view]) state.activeView = view;
-  else if (LEGACY_VIEWS[view]) state.activeView = LEGACY_VIEWS[view];
-  // Old explorer links land on step 1 scrolled to the explorer
-  state.scrollTo = view === 'permutations' ? 'permutationsSection' : view === 'sizing' ? 'feederSection' : null;
-
   if (params.get('fit') === 'panel') state.fitTo = 'panel';
   const spaces = parseIntInRange(params.get('spaces'), 1, 100);
   if (SUBPANEL_SPACES.includes(spaces)) state.panelSpaces = spaces;
-
-  if (params.get('plan') === 'later') state.planFor = 'later';
-  if (params.get('opt') === '0') state.includeOptional = false;
 
   // Feeder sizing inputs: each validated by setFeederField-style rules
   const f = state.feeder;
@@ -102,18 +79,20 @@ function applyStateFromUrl(search = window.location.search) {
   if ([2, 3, 5].includes(fvd)) f.maxVdPct = fvd;
   if (params.get('fnccc') === '1') f.neutralCcc = true;
 
-  const inv = params.get('inv');
-  if (inv) {
-    const items = decodeInventory(inv);
-    if (items) state.inventory = items;
-    // Groups that don't exist in the inventory are dropped when it is drawn
-    state.excludedGroups = [...new Set(params.getAll('xgrp'))].slice(0, INVENTORY_LIMITS.maxItems);
+  const explorer = {};
+  for (const [key, id] of SHARE_MIN_INPUTS) {
+    const n = parseIntInRange(params.get(key), 0, SHARE_LIMITS.maxCircuits);
+    if (n !== null) explorer[id] = n;
   }
-  return true;
+  for (const [key, id] of SHARE_SELECTS) {
+    const value = params.get(key);
+    if (value !== null && [...document.getElementById(id).options].some(o => o.value === value)) explorer[id] = value;
+  }
+  return explorer;
 }
 
-function buildShareParams() {
-  const params = new URLSearchParams();
+// Writes the same settings from `state`; explorerValue(id) gives each explorer input
+function writePanelParams(params, explorerValue) {
   params.set('sets', state.sets);
   params.set('awg', state.awg);
   params.set('mwbc', state.mwbc ? '1' : '0');
@@ -126,19 +105,16 @@ function buildShareParams() {
 
   // Only record explorer settings that differ from the defaults, to keep links short
   for (const [key, id] of SHARE_MIN_INPUTS) {
-    const n = readMinFilter(id);
+    const n = parseMinFilter(explorerValue(id));
     if (n > 0) params.set(key, n);
   }
   for (const [key, id, def] of SHARE_SELECTS) {
-    const value = document.getElementById(id).value;
+    const value = explorerValue(id) ?? def;
     if (value !== def) params.set(key, value);
   }
 
-  if (state.activeView !== DEFAULT_VIEW) params.set('view', state.activeView);
   if (planningForSubpanel()) params.set('fit', 'panel');
   if (state.panelSpaces !== DEFAULT_SUBPANEL_SPACES) params.set('spaces', state.panelSpaces);
-  if (state.planFor === 'later') params.set('plan', 'later');
-  if (!state.includeOptional) params.set('opt', '0');
 
   // Feeder inputs, only where they differ from the defaults
   const f = state.feeder;
@@ -148,10 +124,46 @@ function buildShareParams() {
   if (f.termC !== FEEDER_DEFAULTS.termC) params.set('fterm', f.termC);
   if (f.maxVdPct !== FEEDER_DEFAULTS.maxVdPct) params.set('fvd', f.maxVdPct);
   if (f.neutralCcc) params.set('fnccc', '1');
+}
+
+function applyStateFromUrl(search = window.location.search) {
+  const params = new URLSearchParams(search);
+  if ([...params.keys()].length === 0) return false;
+
+  writeExplorerInputs(readPanelParams(params));
+
+  const view = params.get('view');
+  if (VIEWS[view]) state.activeView = view;
+  else if (LEGACY_VIEWS[view]) state.activeView = LEGACY_VIEWS[view];
+  // Old explorer links land on step 1 scrolled to the explorer
+  state.scrollTo = view === 'permutations' ? 'permutationsSection' : view === 'sizing' ? 'feederSection' : null;
+
+  if (params.get('plan') === 'later') state.planFor = 'later';
+  if (params.get('opt') === '0') state.includeOptional = false;
+
+  const inv = params.get('inv');
+  if (inv) {
+    const items = decodeInventory(inv);
+    if (items) state.inventory = items;
+    // Groups that don't exist in the inventory are dropped when it is drawn
+    state.excludedGroups = [...new Set(params.getAll('xgrp'))].slice(0, INVENTORY_LIMITS.maxItems);
+    if (params.get('panels')) decodePanels(params.get('panels'));
+  }
+  return true;
+}
+
+function buildShareParams() {
+  const params = new URLSearchParams();
+  writePanelParams(params, id => document.getElementById(id).value);
+  if (state.activeView !== DEFAULT_VIEW) params.set('view', state.activeView);
+  if (state.planFor === 'later') params.set('plan', 'later');
+  if (!state.includeOptional) params.set('opt', '0');
 
   const inv = encodeInventory(state.inventory);
   if (inv) params.set('inv', inv);
   for (const group of state.excludedGroups) params.append('xgrp', group);
+  const panels = encodePanels();
+  if (panels) params.set('panels', panels);
   return params;
 }
 

@@ -85,7 +85,7 @@ function itemDisplayName(item, index) {
 function itemsOnCircuit(type, n) {
   return state.inventory
     .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item.assign && item.assign.type === type && item.assign.n === n);
+    .filter(({ item }) => item.assign && item.assign.type === type && item.assign.n === n && onActivePanel(item));
 }
 
 // Names of the loads on one circuit, for the panel schedule and wire map
@@ -190,11 +190,15 @@ function loadType(item, horizon) {
 }
 
 // Loads included in the figures: optional ones only if chosen, and only the
-// groups that are ticked
+// groups that are ticked, on the panel being worked on
+function isCounted(item) {
+  return (item.required || state.includeOptional) && !state.excludedGroups.includes(item.group);
+}
+
 function countedLoads() {
   return state.inventory
     .map((item, index) => ({ item, index }))
-    .filter(({ item }) => (item.required || state.includeOptional) && !state.excludedGroups.includes(item.group));
+    .filter(({ item }) => isCounted(item) && onActivePanel(item));
 }
 
 function inventoryNeeds(horizon, loads = countedLoads()) {
@@ -241,12 +245,13 @@ function setGroupIncluded(index, on) {
 
 function showOnlyGroup(index) {
   const groups = inventoryGroups();
-  state.excludedGroups = groups.filter((_, i) => i !== index);
+  const here = g => panelIndexOf(g) === state.activePanel;
+  state.excludedGroups = groups.filter((g, i) => here(g) ? i !== index : state.excludedGroups.includes(g));
   updateAll();
 }
 
 function showAllGroups() {
-  state.excludedGroups = [];
+  state.excludedGroups = state.excludedGroups.filter(g => panelIndexOf(g) !== state.activePanel);
   updateAll();
 }
 
@@ -507,7 +512,9 @@ function renderInventoryNeeds() {
       class="px-2.5 py-1 font-bold transition ${horizon === value ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'}">${label}</button>`;
   const groups = inventoryGroups();
   const hasGroups = groups.some(Boolean);
-  const partial = state.excludedGroups.length > 0;
+  const panelGroups = groups.filter(g => panelIndexOf(g) === state.activePanel);
+  const excludedHere = panelGroups.filter(g => state.excludedGroups.includes(g)).length;
+  const partial = excludedHere > 0;
   const mixedCount = mixedCircuits().length;
   const load = connectedLoad(horizon);
   const feederPct = Math.round(load.amps / state.feeder.amps * 100);
@@ -517,18 +524,23 @@ function renderInventoryNeeds() {
 
   const groupRows = groups.map((group, i) => {
     const loads = eligible.filter(({ item }) => item.group === group);
-    const on = !state.excludedGroups.includes(group);
+    const here = panelIndexOf(group) === state.activePanel;
+    const on = here && !state.excludedGroups.includes(group);
     const own = formatLoad(connectedLoad(horizon, loads));
-    return `<tr class="${on ? '' : 'opacity-50'}">
-      <td class="py-1.5 px-1 sm:px-2"><label class="flex items-center gap-2 cursor-pointer text-slate-100">
-        <input type="checkbox" data-inv="grp:${i}" ${on ? 'checked' : ''} onchange="setGroupIncluded(${i}, this.checked)" class="accent-amber-500" />
+    return `<tr class="${on ? '' : here ? 'opacity-50' : 'text-slate-500'}">
+      <td class="py-1.5 px-1 sm:px-2"><label class="flex items-center gap-2 ${here ? 'cursor-pointer text-slate-100' : ''}">
+        <input type="checkbox" data-inv="grp:${i}" ${on ? 'checked' : ''} ${here ? '' : 'disabled title="On another panel"'} onchange="setGroupIncluded(${i}, this.checked)" class="accent-amber-500" />
         <span class="${group ? '' : 'italic text-slate-400'}">${escapeHtml(groupLabel(group))}</span></label></td>
       <td class="hidden sm:table-cell py-1.5 px-1 sm:px-2 text-right font-mono">${loads.length}</td>
       <td class="py-1.5 px-1 sm:px-2 font-mono">${loads.length ? describeMix(inventoryNeeds(horizon, loads).needs) : '—'}</td>
       <td class="py-1.5 px-1 sm:px-2 text-right font-mono">${own.kva}</td>
       <td class="py-1.5 px-1 sm:px-2 text-right font-mono">${own.amps}</td>
-      <td class="py-1.5 px-1 sm:px-2 text-right"><button type="button" data-inv="only:${i}" onclick="showOnlyGroup(${i})"
-        aria-label="Count only ${escapeHtml(groupLabel(group))}" class="text-amber-300 hover:text-amber-200 underline underline-offset-2">Only</button></td>
+      <td class="py-1.5 px-1 sm:px-2"><select data-inv="grppanel:${i}" onchange="setGroupPanel(${i}, this.value)" aria-label="Panel for ${escapeHtml(groupLabel(group))}"
+        class="w-full min-w-[5rem] max-w-[9rem] rounded bg-slate-900 border border-slate-700 px-1 py-0.5 text-slate-200">
+        ${state.panels.map((_, p) => `<option value="${p}" ${p === panelIndexOf(group) ? 'selected' : ''}>${escapeHtml(panelName(p))}</option>`).join('')}
+        ${state.panels.length < PANEL_LIMITS.max ? '<option value="new">+ New panel</option>' : ''}</select></td>
+      <td class="py-1.5 px-1 sm:px-2 text-right">${!here ? '' : `<button type="button" data-inv="only:${i}" onclick="showOnlyGroup(${i})"
+        aria-label="Count only ${escapeHtml(groupLabel(group))}" class="text-amber-300 hover:text-amber-200 underline underline-offset-2">Only</button>`}</td>
     </tr>`;
   }).join('');
   const groupTable = !hasGroups ? '' : `
@@ -540,11 +552,14 @@ function renderInventoryNeeds() {
           <th class="py-1.5 px-1 sm:px-2 font-medium">Own circuits</th>
           <th class="py-1.5 px-1 sm:px-2 font-medium text-right">kVA</th>
           <th class="py-1.5 px-1 sm:px-2 font-medium text-right">Amps</th>
+          <th class="py-1.5 px-1 sm:px-2 font-medium">Panel</th>
           <th class="py-1.5 px-1 sm:px-2 text-right">${partial ? `<button type="button" data-inv="allgroups" onclick="showAllGroups()" class="font-medium text-amber-300 hover:text-amber-200 underline underline-offset-2">All</button>` : ''}</th>
         </tr></thead>
         <tbody class="divide-y divide-slate-800/70">${groupRows}</tbody>
       </table>
-    </div>`;
+    </div>
+    ${panelGroups.length > 1 && state.panels.length < PANEL_LIMITS.max ? `<button type="button" onclick="splitPanelByGroup()"
+      class="${NEEDS_BTN} bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700">Plan each group on its own subpanel</button>` : ''}`;
 
   const missingNote = load.missing
     ? ` ${load.missing} counted load${load.missing === 1 ? ' has' : 's have'} no nominal amps entered and ${load.missing === 1 ? "isn't" : "aren't"} included.` : '';
@@ -570,7 +585,7 @@ function renderInventoryNeeds() {
   box.className = 'p-3.5 rounded-xl bg-slate-950 border border-sky-500/30 space-y-3 text-xs';
   box.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="font-bold text-sky-300">What these loads need${partial ? ` <span class="font-normal text-slate-400">(${groups.length - state.excludedGroups.length} of ${groups.length} groups)</span>` : ''}</div>
+      <div class="font-bold text-sky-300">What ${multiPanel() ? `the ${escapeHtml(panelName(state.activePanel))} loads` : 'these loads'} need${partial ? ` <span class="font-normal text-slate-400">(${panelGroups.length - excludedHere} of ${panelGroups.length} groups)</span>` : ''}</div>
       <div class="flex flex-wrap items-center gap-3">
         <div class="inline-flex rounded-lg overflow-hidden border border-slate-700 text-[11px]" role="group" aria-label="Plan circuits for">
           ${toggle('now', 'Now')}${toggle('later', 'Later')}
@@ -712,32 +727,35 @@ function drawInventory() {
   document.getElementById('inventoryGroupList').innerHTML =
     inventoryGroups().filter(Boolean).map(g => `<option value="${escapeHtml(g)}"></option>`).join('');
   const tbody = document.getElementById('inventoryTableBody');
-  const items = state.inventory;
-
-  const evaluations = items.map(evaluateInventoryItem);
+  const all = state.inventory;
+  const items = all.filter(onActivePanel);
+  const evaluations = all.map((item, i) => onActivePanel(item) ? evaluateInventoryItem(item, i) : { level: 'ok' });
   const unassigned = items.filter(i => !i.assign).length;
   const requiredUnassigned = items.filter(i => !i.assign && i.required).length;
   const problems = evaluations.filter(e => e.level === 'error').length;
   const required = items.filter(i => i.required).length;
 
   document.getElementById('inventorySummary').textContent = items.length === 0
-    ? 'No loads yet'
-    : `${items.length} load${items.length === 1 ? '' : 's'} (${required} required) • ${unassigned} unassigned` +
+    ? (multiPanel() ? 'No loads on this panel' : 'No loads yet')
+    : `${multiPanel() ? `${panelName(state.activePanel)}: ` : ''}${items.length} load${items.length === 1 ? '' : 's'} (${required} required) • ${unassigned} unassigned` +
       (requiredUnassigned ? ` (${requiredUnassigned} required)` : '') +
       ` • ${problems} problem${problems === 1 ? '' : 's'}`;
   document.getElementById('inventorySummary').className =
     `text-xs font-mono px-3 py-1 rounded-xl bg-slate-950 border ${problems ? 'border-rose-500/50 text-rose-300' : requiredUnassigned ? 'border-amber-500/40 text-amber-300' : 'border-slate-700 text-slate-300'}`;
-  document.getElementById('inventoryAddBtn').disabled = items.length >= INVENTORY_LIMITS.maxItems;
+  document.getElementById('inventoryAddBtn').disabled = all.length >= INVENTORY_LIMITS.maxItems;
+  renderPanelBar();
   renderInventoryNeeds();
   renderSortHeadings();
 
   if (items.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" class="py-6 px-4 text-center text-slate-400">
-      Add your tools, outlets and equipment. The planner then works out the circuits they need, or set the circuit mix by hand below.</td></tr>`;
+      ${all.length ? 'No loads on this panel yet. Add one, or move a group here with the Panel lists above.'
+        : 'Add your tools, outlets and equipment. The planner then works out the circuits they need, or set the circuit mix by hand below.'}</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = items.map((item, i) => {
+  tbody.innerHTML = all.map((item, i) => {
+    if (!onActivePanel(item)) return '';
     const ev = evaluations[i];
     return `
       <tr class="align-top">
@@ -778,7 +796,7 @@ function drawInventory() {
           </select>
         </td>
         <td class="py-2 px-1 min-w-[6.5rem]">
-          <select aria-label="Dedicated, shareable or paired circuit" ${item.pairedWith ? `title="Same circuit as ${escapeHtml(itemDisplayName(item.pairedWith, items.indexOf(item.pairedWith)))}"` : ''} data-inv="${i}:dedicated" onchange="updateInventoryItem(${i}, 'dedicated', this.value)" class="${INV_SELECT_CLASS}">
+          <select aria-label="Dedicated, shareable or paired circuit" ${item.pairedWith ? `title="Same circuit as ${escapeHtml(itemDisplayName(item.pairedWith, all.indexOf(item.pairedWith)))}"` : ''} data-inv="${i}:dedicated" onchange="updateInventoryItem(${i}, 'dedicated', this.value)" class="${INV_SELECT_CLASS}">
             ${circuitUseOptions(item)}
           </select>
         </td>
@@ -876,7 +894,7 @@ function renderSortHeadings() {
 
 function addInventoryItem() {
   if (state.inventory.length >= INVENTORY_LIMITS.maxItems) return;
-  state.inventory.push(newInventoryItem());
+  state.inventory.push({ ...newInventoryItem(), group: groupForNewLoad() });
   updateAll();
   const input = document.querySelector(`[data-inv="${state.inventory.length - 1}:name"]`);
   if (input) input.focus();
@@ -896,7 +914,19 @@ function setInventoryName(index, value) {
 }
 
 function setInventoryGroup(index, value) {
-  state.inventory[index].group = normalizeGroup(value, index);
+  const item = state.inventory[index];
+  const set = pairedSet(item);
+  const known = inventoryGroups();
+  const from = panelIndexOf(circuitGroup(item));
+  item.group = normalizeGroup(value, index);
+  // A new group starts on the panel being worked on
+  if (!known.includes(item.group)) state.panels[state.activePanel].groups.push(item.group);
+  const to = panelIndexOf(circuitGroup(item));
+  if (to !== from) {
+    // Its circuit was one of the old panel's
+    set.forEach(i => { i.assign = null; });
+    showShareToast(`${itemDisplayName(item, index)} is now on ${panelName(to)}, with the other ${groupLabel(item.group)} loads.`);
+  }
   updateAllSoon();
 }
 
