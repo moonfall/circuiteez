@@ -76,6 +76,10 @@ outside the minimum filters are faded; the table below lists the same combinatio
 The **Load Inventory** is the starting point. It lists your tools, outlets and
 equipment. For each load you can set:
 
+- **Group**: any name you like, e.g. Woodworking or Welding; existing groups are suggested
+- **Nominal** amps (optional): the nameplate current at the voltage used now; used for load totals
+- **Breaker** (optional): the breaker size it needs at that voltage; used for checks and the
+  panel schedule, not for load totals
 - **Now / Later**: the voltage it needs today, and optionally after an upgrade
   (e.g. a 120V table saw you plan to swap for a 3-phase one)
 - **Need**: required or optional
@@ -86,7 +90,19 @@ Above the table, **What these loads need** works out the circuits: one per dedic
 load, plus one shared circuit per voltage for the shareable loads (add more if they'll
 run at the same time). Switch between **Now** and **Later** voltages, and choose whether
 optional loads count. It also shows the breaker spaces and the fewest conductor sets
-that carry that mix as branch pulls. From there you can:
+that carry that mix as branch pulls.
+
+Once a load has a group, a table lists each group's loads, circuits, kVA and amps. Tick the
+groups to count, or click **Only** for a single one. Everything in the panel, including the
+buttons below, then uses just those groups, so you can check sets of tools that run together.
+
+The electrical load is the total connected load if everything counted runs at once, with no
+demand factors. It shows kVA and the estimated amps on the busiest phase, after spreading
+single-phase loads as evenly as they'll go, compared with the feeder breaker in step 2.
+Loads without nominal amps are left out and counted in a note. **Later** assumes a converted load
+draws the same VA at its new voltage.
+
+From the panel you can:
 
 - **Set circuit mix to this**: makes the circuit mix exactly what the loads need,
   adding conductor sets (or enlarging the subpanel) if the current limit can't carry it
@@ -97,7 +113,11 @@ that carry that mix as branch pulls. From there you can:
 The circuit counters show how they compare with what the loads need. You can still set
 the mix by hand, use an example mix, or assign loads yourself. The status column flags problems: a dedicated load sharing a
 circuit, a circuit with the wrong voltage, a circuit that no longer exists after you
-lowered a count, or a required load that isn't assigned. Assigned names appear on the
+lowered a count, or a required load that isn't assigned. With amps and breaker sizes
+entered, it also flags a load above its breaker, shared loads that together exceed the
+breaker or list different sizes, and breakers above the usual limit for the branch wire
+(20 A on #12, 30 A on #10; motors and welders can have other rules). Breaker sizes aren't
+checked on a circuit wired for a load's later voltage. Assigned names appear on the
 panel schedule and as tooltips on the conductor map.
 
 ## Pull vs subpanel, and feeder sizing
@@ -152,6 +172,7 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `plan`, `opt` | Plan for later voltages (`plan=later`); leave out optional loads (`opt=0`) | optional |
 | `min3p`, `min1p`, `min120` | Explorer minimums (optional, only when above 0) | 0–42 |
 | `pack`, `sort` | Explorer display and table sort (optional, only when changed) | as in the dropdowns |
+| `xgrp` | A load group left out of the figures (optional, repeatable) | group name |
 | `inv` | Load inventory (optional), compactly encoded | written by the app |
 | `famps`, `flen`, `fload`, `fterm`, `fvd`, `fnccc` | Feeder breaker (A), run (m), load (A), termination (°C), max voltage drop (%), neutral counted (`1`); only when changed | as in the sizing inputs |
 

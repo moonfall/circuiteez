@@ -36,6 +36,7 @@ const state = {
   fitTo: 'sets',          // what limits the mix: 'sets' (branch pull) or 'panel' (subpanel); see js/panel.js
   panelSpaces: 24,        // subpanel size used when fitTo is 'panel'
   planFor: 'now',         // which inventory voltages to plan circuits for: 'now' or 'later'
+  excludedGroups: [],     // load groups left out of the circuit and load figures
   includeOptional: true,  // count optional loads when working out circuit needs
   inventory: [], // named loads; see js/inventory.js
   feeder: { ...FEEDER_DEFAULTS }, // subpanel feeder inputs; see js/sizing.js
@@ -685,6 +686,14 @@ function updateAll() {
     return parts.join(' • ');
   }
 
+  // Breaker rating for circuits n..n+size-1 of a type, from the loads on them.
+  // Differing sizes are all shown, since one breaker has one rating.
+  function ratingFor(type, start, size = 1) {
+    const sizes = new Set();
+    for (let n = start; n < start + size; n++) breakerSizesFor(type, n).forEach(a => sizes.add(a));
+    return [...sizes].sort((a, b) => a - b).join('/');
+  }
+
   // splitGroups: how many multi-wire groups (from the last) go on single-pole
   // breakers with their own neutrals, to use up scattered single spaces
   function buildBreakers(splitGroups) {
@@ -692,14 +701,14 @@ function updateAll() {
     for (let i = 1; i <= state.circuits.c208_3p; i++) {
       list.push({
         poles: 3, kind: '3-Pole (3Ø)', title: `208V 3Ø #${i}`,
-        loads: loadNamesFor('c208_3p', i).join(', '), subtitle: '3-Pole Breaker (A-B-C)',
+        loads: loadNamesFor('c208_3p', i).join(', '), rating: ratingFor('c208_3p', i), subtitle: '3-Pole Breaker (A-B-C)',
         style: 'bg-amber-500/15 border-amber-500/50 text-amber-200'
       });
     }
     for (let i = 1; i <= state.circuits.c208_1p; i++) {
       list.push({
         poles: 2, kind: '2-Pole (208V)', title: `208V 1Ø #${i}`,
-        loads: loadNamesFor('c208_1p', i).join(', '), subtitle: '2-Pole Breaker',
+        loads: loadNamesFor('c208_1p', i).join(', '), rating: ratingFor('c208_1p', i), subtitle: '2-Pole Breaker',
         style: 'bg-purple-500/15 border-purple-500/50 text-purple-200'
       });
     }
@@ -707,7 +716,7 @@ function updateAll() {
     const style = 'bg-sky-500/15 border-sky-500/50 text-sky-200';
     const single = (n, subtitle) => list.push({
       poles: 1, kind: '1-Pole (120V)', title: `120V #${n}`,
-      loads: loadNamesFor('c120', n).join(', '), subtitle, style
+      loads: loadNamesFor('c120', n).join(', '), rating: ratingFor('c120', n), subtitle, style
     });
     if (!state.mwbc) {
       for (let n = 1; n <= c120; n++) single(n, '1-Pole Dedicated N');
@@ -724,7 +733,7 @@ function updateAll() {
       }
       list.push({
         poles: size, kind: `${size}-Pole MWBC`, title: `120V MWBC #${start}–${start + size - 1}`,
-        loads: groupLoads(start, size),
+        loads: groupLoads(start, size), rating: ratingFor('c120', start, size),
         subtitle: size === 3 ? '3-Pole Common-Trip (A+B+C)' : '2-Pole Common-Trip', style
       });
     });
@@ -824,7 +833,7 @@ function updateAll() {
                 ${item.breaker.loads ? `<div class="text-[11px] font-semibold text-slate-100 truncate" title="${escapeHtml(item.breaker.loads)}">${escapeHtml(item.breaker.loads)}</div>` : ''}
               </div>
             </div>
-            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-950/60 shrink-0">${item.span}P</span>
+            <span class="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-950/60 shrink-0 text-center"${item.breaker.rating.includes('/') ? ' title="These loads list different breaker sizes, but a breaker has one rating"' : ''}>${item.breaker.rating ? `${item.breaker.rating}A<br>` : ''}${item.span}P</span>
           </div>
         `;
       } else {

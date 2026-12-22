@@ -106,6 +106,8 @@ function applyStateFromUrl(search = window.location.search) {
   if (inv) {
     const items = decodeInventory(inv);
     if (items) state.inventory = items;
+    // Groups that don't exist in the inventory are dropped when it is drawn
+    state.excludedGroups = [...new Set(params.getAll('xgrp'))].slice(0, INVENTORY_LIMITS.maxItems);
   }
   return true;
 }
@@ -149,6 +151,7 @@ function buildShareParams() {
 
   const inv = encodeInventory(state.inventory);
   if (inv) params.set('inv', inv);
+  for (const group of state.excludedGroups) params.append('xgrp', group);
   return params;
 }
 
