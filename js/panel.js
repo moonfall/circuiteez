@@ -5,7 +5,7 @@
 // needs adjacent spaces on one side, so nine 2-pole breakers (18 spaces) do
 // not fit an 18-space panel, which has 9 spaces a side.
 
-const SUBPANEL_SPACES = [12, 18, 24, 30, 42];
+const SUBPANEL_SPACES = [12, 18, 20, 24, 30, 42];
 const DEFAULT_SUBPANEL_SPACES = 24;
 const MAX_SETS = 12;
 

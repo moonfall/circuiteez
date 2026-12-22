@@ -41,7 +41,7 @@ that way except sharing: a `file://` link only works on your own computer.
 chooses what limits the mix:
 
 - **Conductor sets**: the hots and neutrals in a branch pull, 1–12 sets.
-- **Subpanel size**: the breaker spaces in a 12, 18, 24, 30 or 42-space 3Ø subpanel. The
+- **Subpanel size**: the breaker spaces in a 12, 18, 20, 24, 30 or 42-space 3Ø subpanel. The
   counters, explorer, charts and panel schedule all use that size.
 
 Panel fit checks positions as well as the total: 2- and 3-pole breakers need adjacent
@@ -148,7 +148,7 @@ https://<you>.github.io/circuiteez/?sets=4&awg=12&mwbc=1&c3p=2&c1p=1&c120=4
 | `c3p` / `c1p` / `c120` | 208V 3Ø / 208V 1Ø / 120V circuit counts | 0–42 |
 | `emt` | EMT size being previewed, in mm (optional) | `16`, `21`, `27`, `35`, `41`, `53`, `63`, `78` |
 | `view` | Open on another step (optional) | `pull`, `reference` |
-| `fit`, `spaces` | Fit circuits to a subpanel (`fit=panel`) and its size (optional) | `spaces`: `12`, `18`, `24`, `30`, `42` |
+| `fit`, `spaces` | Fit circuits to a subpanel (`fit=panel`) and its size (optional) | `spaces`: `12`, `18`, `20`, `24`, `30`, `42` |
 | `plan`, `opt` | Plan for later voltages (`plan=later`); leave out optional loads (`opt=0`) | optional |
 | `min3p`, `min1p`, `min120` | Explorer minimums (optional, only when above 0) | 0–42 |
 | `pack`, `sort` | Explorer display and table sort (optional, only when changed) | as in the dropdowns |

@@ -17,7 +17,7 @@ const WIRE_SPECS = {
 };
 
 // Standard Canadian 120/208V 3-Phase Panelboard Space Counts
-const PANEL_SPACES = [12, 18, 24, 30, 42, 60, 72, 84];
+const PANEL_SPACES = [12, 18, 20, 24, 30, 42, 60, 72, 84];
 
 // CEC Phase Color Sequence
 const PHASES = [
