@@ -32,7 +32,50 @@ function circuitLabel(type, n) {
 }
 
 function newInventoryItem() {
-  return { name: '', group: '', amps: null, breaker: null, now: 'c120', future: null, required: true, dedicated: false, assign: null };
+  return { name: '', group: '', amps: null, breaker: null, now: 'c120', future: null, required: true, dedicated: false, pairedWith: null, assign: null };
+}
+
+// ---- Pairing ------------------------------------------------------------------
+// A load can be paired with another ("With bambu h2c"), so that they always
+// share one circuit. item.pairedWith is that lead load; a lead is never paired
+// with anything itself. The whole set follows the lead's circuit use and group.
+
+function leadOf(item) {
+  return item.pairedWith || item;
+}
+
+function pairedSet(item) {
+  const lead = leadOf(item);
+  return state.inventory.filter(i => leadOf(i) === lead);
+}
+
+function needsOwnCircuit(item) {
+  return leadOf(item).dedicated;
+}
+
+function circuitGroup(item) {
+  return leadOf(item).group;
+}
+
+function pairLoad(item, lead) {
+  if (!lead || leadOf(lead) === item) return;
+  const members = item.pairedWith ? [item] : pairedSet(item);
+  const target = leadOf(lead);
+  // A new set gets a circuit of its own unless the lead is set back to shareable
+  if (pairedSet(target).length === 1) target.dedicated = true;
+  for (const member of members) {
+    member.pairedWith = target;
+    member.assign = target.assign ? { ...target.assign } : null;
+  }
+}
+
+// Before a lead load goes away or stops leading, hand its set to the next load
+function releaseSet(lead) {
+  const [next, ...rest] = state.inventory.filter(i => i.pairedWith === lead);
+  if (!next) return;
+  next.pairedWith = null;
+  next.dedicated = lead.dedicated;
+  rest.forEach(i => { i.pairedWith = next; });
 }
 
 function itemDisplayName(item, index) {
@@ -87,23 +130,39 @@ function evaluateInventoryItem(item, index) {
     return { level: 'error', text: `Wrong voltage: needs ${needs}` };
   }
 
-  const others = itemsOnCircuit(type, n).filter(o => o.index !== index);
-  if (others.length > 0 && item.dedicated) {
+  const lead = leadOf(item);
+  if (lead !== item) {
+    const leadName = itemDisplayName(lead, state.inventory.indexOf(lead));
+    if (lead.now !== item.now) return { level: 'error', text: `Paired with ${leadName}, which uses a different voltage` };
+    if (lead.assign && (lead.assign.type !== type || lead.assign.n !== n)) {
+      return { level: 'error', text: `Paired with ${leadName}, but on a different circuit` };
+    }
+  }
+
+  const sharing = itemsOnCircuit(type, n).filter(o => o.index !== index);
+  const others = sharing.filter(o => leadOf(o.item) !== lead);
+  if (others.length > 0 && lead.dedicated) {
     return { level: 'error', text: `Dedicated, but shares with ${others.length} other` };
   }
-  if (others.some(o => o.item.dedicated)) {
+  if (others.some(o => needsOwnCircuit(o.item))) {
     return { level: 'error', text: 'Shares a circuit with a dedicated load' };
   }
 
+  const otherGroups = [...new Set(others.map(o => circuitGroup(o.item)))].filter(g => g !== circuitGroup(item));
+  const mixed = otherGroups.length > 0
+    ? { level: 'warn', text: `Shares a circuit with another group: ${otherGroups.map(groupLabel).join(', ')}` }
+    : null;
+
   if (type !== item.now) {
+    if (mixed) return mixed;
     return { level: 'info', text: `Wired for future ${CIRCUIT_TYPES[type].short}; not usable at ${CIRCUIT_TYPES[item.now].short} until converted` };
   }
   const sizes = breakerSizesFor(type, n);
   if (sizes.length > 1) {
     return { level: 'warn', text: `Shared loads list different breakers: ${sizes.join('/')} A` };
   }
-  if (sizes.length && others.length) {
-    const total = [item, ...others.map(o => o.item)].filter(i => i.now === type).reduce((sum, i) => sum + (i.amps || 0), 0);
+  if (sizes.length && sharing.length) {
+    const total = [item, ...sharing.map(o => o.item)].filter(i => i.now === type).reduce((sum, i) => sum + (i.amps || 0), 0);
     if (total > sizes[0]) {
       return { level: 'warn', text: `${Math.round(total * 10) / 10} A if all run at once, on a ${sizes[0]} A breaker` };
     }
@@ -111,7 +170,9 @@ function evaluateInventoryItem(item, index) {
   if (item.breaker > wireBreakerLimit()) {
     return { level: 'warn', text: `${item.breaker} A breaker; #${state.awg} wire is usually ${wireBreakerLimit()} A max` };
   }
-  const shared = others.length > 0 ? ` • shared with ${others.length}` : '';
+  if (mixed) return mixed;
+  const pairs = sharing.length - others.length;
+  const shared = (lead !== item ? ` • with ${itemDisplayName(lead, state.inventory.indexOf(lead))}` : pairs ? ` • paired with ${pairs}` : '') + (others.length ? ` • shared with ${others.length}` : '');
   if (future !== item.now) {
     return { level: 'info', text: `OK now • needs ${CIRCUIT_TYPES[future].short} circuit later${shared}` };
   }
@@ -120,8 +181,9 @@ function evaluateInventoryItem(item, index) {
 
 // ---- What the inventory needs ------------------------------------------------
 // Each dedicated load needs a circuit of its own. Shareable loads of the same
-// voltage are pooled on one circuit: the fewest that will do, so add more if
-// they'll run at the same time.
+// voltage and group are pooled on one circuit: the fewest that will do, so add
+// more if they'll run at the same time. Groups never share a circuit, and
+// ungrouped loads count as a group of their own. A paired set counts as one load.
 
 function loadType(item, horizon) {
   return horizon === 'later' ? (item.future || item.now) : item.now;
@@ -138,13 +200,14 @@ function countedLoads() {
 function inventoryNeeds(horizon, loads = countedLoads()) {
   const needs = { c208_3p: 0, c208_1p: 0, c120: 0 };
   const shareable = { c208_3p: 0, c208_1p: 0, c120: 0 };
+  const pools = new Set();
   for (const { item } of loads) {
     const type = loadType(item, horizon);
-    if (item.dedicated) needs[type]++;
-    else shareable[type]++;
-  }
-  for (const type of Object.keys(shareable)) {
-    if (shareable[type] > 0) needs[type]++;
+    const own = needsOwnCircuit(item);
+    if (!own) shareable[type]++;
+    const pool = own ? `${type}#${state.inventory.indexOf(leadOf(item))}` : `${type}:${circuitGroup(item)}`;
+    if (!pools.has(pool)) needs[type]++;
+    pools.add(pool);
   }
   return { needs, shareable };
 }
@@ -243,43 +306,63 @@ function setIncludeOptional(on) {
   updateAll();
 }
 
-// Make the circuit mix exactly what the loads need, adding conductor sets (or
-// moving to a larger subpanel) if the current limit can't carry it.
+// Change the circuit mix, adding conductor sets (or moving to a larger
+// subpanel) if the current limit can't carry it. Returns { ok: true }, or
+// { ok: false, title, detail } with nothing changed if no limit would do.
+function changeCircuitMix(mix) {
+  if (planningForSubpanel()) {
+    const min = minSubpanelFor(mix);
+    if (!min) {
+      return { ok: false, title: 'Too many circuits for one subpanel',
+        detail: `These loads don't fit ${aSpace(SUBPANEL_SPACES[SUBPANEL_SPACES.length - 1])} panel.` };
+    }
+    if (min > state.panelSpaces) state.panelSpaces = min;
+  } else {
+    const minSets = minSetsFor(mix, state.mwbc);
+    if (minSets > MAX_SETS) {
+      return { ok: false, title: 'Too many circuits for one branch pull',
+        detail: `These loads need ${minSets} conductor sets; one EMT pull carries up to ${MAX_SETS}. ${state.mwbc ? 'Fit' : 'Turn on MWBC, or fit'} the circuits to a subpanel size instead.` };
+    }
+    if (minSets > state.sets) {
+      state.sets = minSets;
+      state.selectedEmtTrade = null;
+    }
+  }
+  state.circuits = { ...mix };
+  return { ok: true };
+}
+
+// Run a change, then describe any circuits, sets or subpanel spaces it added
+function noteAdditions(change) {
+  const before = { ...state.circuits };
+  const { sets, panelSpaces } = state;
+  change();
+  const added = {};
+  for (const type of CIRCUIT_TYPE_ORDER) added[type] = Math.max(0, state.circuits[type] - before[type]);
+  return {
+    circuits: CIRCUIT_TYPE_ORDER.some(t => added[t]) ? ` Added ${describeMix(added)} to the circuit mix.` : '',
+    limit: state.sets > sets ? ` Added conductor sets to fit: now ${state.sets}.`
+      : state.panelSpaces > panelSpaces ? ` Subpanel enlarged to ${state.panelSpaces} spaces to fit.` : ''
+  };
+}
+
+function showMixProblem(problem, extra) {
+  showTemporaryWarning(problem.title, `${problem.detail} ${extra}`);
+  scrollToSection('mixSection');
+}
+
+// Make the circuit mix exactly what the loads need
 function applyInventoryMix() {
   const { needs } = inventoryNeeds(state.planFor);
-  if (planningForSubpanel()) {
-    const min = minSubpanelFor(needs);
-    if (!min) {
-      showTemporaryWarning('Too many circuits for one subpanel',
-        `These loads don't fit ${aSpace(SUBPANEL_SPACES[SUBPANEL_SPACES.length - 1])} panel. The mix was not changed.`);
-      scrollToSection('mixSection');
-      return;
-    }
-    hideWarning();
-    const grew = min > state.panelSpaces;
-    if (grew) state.panelSpaces = min;
-    state.circuits = { ...needs };
-    updateAll();
-    showShareToast(`Circuit mix set to ${describeMix(needs)}.${grew ? ` Subpanel enlarged to ${min} spaces to fit.` : ''}`);
-    return;
-  }
-  const minSets = minSetsFor(needs, state.mwbc);
-  if (minSets > 12) {
-    showTemporaryWarning('Too many circuits for one branch pull',
-      `These loads need ${minSets} conductor sets; one EMT pull carries up to 12. The mix was not changed. Turn on MWBC, or fit the circuits to a subpanel size instead.`);
-    scrollToSection('mixSection');
+  let result;
+  const note = noteAdditions(() => { result = changeCircuitMix(needs); });
+  if (!result.ok) {
+    showMixProblem(result, 'The mix was not changed.');
     return;
   }
   hideWarning();
-  state.circuits = { ...needs };
-  let note = '';
-  if (minSets > state.sets) {
-    note = ` Added conductor sets to fit: now ${minSets}.`;
-    state.sets = minSets;
-    state.selectedEmtTrade = null;
-  }
   updateAll();
-  showShareToast(`Circuit mix set to ${describeMix(needs)}.${note}`);
+  showShareToast(`Circuit mix set to ${describeMix(needs)}.${note.limit}`);
 }
 
 function applyInventoryMinimums() {
@@ -291,44 +374,109 @@ function applyInventoryMinimums() {
   scrollToSection('permutationsSection');
 }
 
+// First suitable circuit of a type for a load, or null: paired loads join the
+// rest of their set; dedicated loads get an
+// empty circuit; shareable loads join the least used circuit of shareable loads
+// from their own group, then an empty circuit.
+function findCircuitFor(item, type) {
+  const circuits = Array.from({ length: state.circuits[type] }, (_, i) => i + 1)
+    .map(n => ({ n, on: itemsOnCircuit(type, n).map(o => o.item).filter(o => o !== item) }));
+  const withSet = circuits.find(({ on }) => on.some(o => leadOf(o) === leadOf(item)));
+  if (withSet) return withSet.n;
+  const joinable = needsOwnCircuit(item) ? [] : circuits
+    .filter(({ on }) => on.length > 0 && on.every(o => !needsOwnCircuit(o) && circuitGroup(o) === circuitGroup(item)))
+    .sort((a, b) => a.on.length - b.on.length);
+  const found = joinable[0] || circuits.find(({ on }) => on.length === 0);
+  return found ? found.n : null;
+}
+
+// Put a load on a suitable circuit, adding circuits if there isn't one (or
+// always, with forceNew). Returns null, or the problem if the limit is reached.
+function placeLoad(item, type, forceNew = false) {
+  let n = forceNew ? null : findCircuitFor(item, type);
+  while (n === null) {
+    const result = changeCircuitMix({ ...state.circuits, [type]: state.circuits[type] + 1 });
+    if (!result.ok) return result;
+    // A circuit that was removed earlier may come back with loads still on it
+    const last = state.circuits[type];
+    if (itemsOnCircuit(type, last).every(o => leadOf(o.item) === leadOf(item))) n = last;
+  }
+  item.assign = { type, n };
+  return null;
+}
+
 // Assign each unassigned load to a circuit of the voltage it needs (now or
-// later): dedicated loads to an empty circuit, shareable loads alongside other
-// shareable loads first, then to an empty circuit.
+// later), adding circuits where there aren't enough. Goes a group at a time so
+// that each group's circuits are numbered together.
 function autoAssignLoads() {
-  let assigned = 0;
-  let unplaced = 0;
-  for (const { item } of countedLoads()) {
-    if (item.assign) continue;
-    const type = loadType(item, state.planFor);
-    const count = state.circuits[type];
-    const occupants = n => itemsOnCircuit(type, n).map(o => o.item);
-    let target = null;
-    if (!item.dedicated) {
-      let fewest = Infinity;
-      for (let n = 1; n <= count; n++) {
-        const on = occupants(n);
-        if (on.length > 0 && on.every(o => !o.dedicated) && on.length < fewest) {
-          target = n;
-          fewest = on.length;
-        }
+  const groups = inventoryGroups();
+  const loads = countedLoads().map(({ item }) => item).filter(item => !item.assign)
+    .sort((a, b) => groups.indexOf(a.group) - groups.indexOf(b.group));
+  placeLoads(loads.map(item => ({ item, type: loadType(item, state.planFor) })), 'Assigned');
+}
+
+function placeLoads(moves, verb) {
+  let placed = 0;
+  let problem = null;
+  // Take them all off their circuits first, so paired loads move together
+  const from = moves.map(({ item }) => item.assign);
+  moves.forEach(({ item }) => { item.assign = null; });
+  const note = noteAdditions(() => {
+    moves.forEach(({ item, type }, i) => {
+      const failed = placeLoad(item, type);
+      if (failed) {
+        problem = failed;
+        item.assign = from[i];
+      } else {
+        placed++;
       }
-    }
-    if (target === null) {
-      for (let n = 1; n <= count; n++) {
-        if (occupants(n).length === 0) { target = n; break; }
-      }
-    }
-    if (target === null) {
-      unplaced++;
-    } else {
-      item.assign = { type, n: target };
-      assigned++;
+    });
+  });
+  if (!problem) hideWarning();
+  updateAll();
+  const stuck = moves.length - placed;
+  showShareToast(`${verb} ${placed} load${placed === 1 ? '' : 's'}.${note.circuits}${note.limit}`);
+  if (problem) showMixProblem(problem, `${stuck} load${stuck === 1 ? '' : 's'} could not be ${verb.toLowerCase()}.`);
+}
+
+// Circuits carrying loads from more than one group
+function mixedCircuits() {
+  const mixed = [];
+  for (const type of CIRCUIT_TYPE_ORDER) {
+    for (let n = 1; n <= state.circuits[type]; n++) {
+      const items = itemsOnCircuit(type, n).map(o => o.item);
+      if (new Set(items.map(circuitGroup)).size > 1) mixed.push({ type, items });
     }
   }
+  return mixed;
+}
+
+// On each mixed circuit, keep the group with the most loads and move the rest
+// to other circuits of the same voltage, adding circuits if needed
+function splitCircuitsByGroup() {
+  const moves = [];
+  for (const { type, items } of mixedCircuits()) {
+    const size = group => items.filter(i => circuitGroup(i) === group).length;
+    const keep = items.map(circuitGroup).reduce((best, group) => size(group) > size(best) ? group : best);
+    for (const item of items.filter(i => circuitGroup(i) !== keep)) moves.push({ item, type });
+  }
+  placeLoads(moves, 'Moved');
+}
+
+// Put the rest of a load's paired set on the same circuit as it
+function moveSetWith(item) {
+  pairedSet(item).forEach(i => { i.assign = item.assign ? { ...item.assign } : null; });
+}
+
+// "+ New circuit" chosen in a load's Assigned To list
+function assignToNewCircuit(item, type) {
+  let problem;
+  const note = noteAdditions(() => { problem = placeLoad(item, type, true); });
+  if (!problem) moveSetWith(item);
+  if (!problem) hideWarning();
   updateAll();
-  showShareToast(unplaced
-    ? `Assigned ${assigned} load${assigned === 1 ? '' : 's'}; ${unplaced} had no free circuit of the right voltage. Add circuits, then try again.`
-    : assigned ? `Assigned ${assigned} load${assigned === 1 ? '' : 's'}.` : 'Every counted load is already assigned.');
+  if (problem) showMixProblem(problem, 'No circuit was added.');
+  else showShareToast(`Assigned to new circuit ${circuitLabel(type, item.assign.n)}.${note.limit}`);
 }
 
 const NEEDS_BTN = 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition border';
@@ -360,6 +508,7 @@ function renderInventoryNeeds() {
   const groups = inventoryGroups();
   const hasGroups = groups.some(Boolean);
   const partial = state.excludedGroups.length > 0;
+  const mixedCount = mixedCircuits().length;
   const load = connectedLoad(horizon);
   const feederPct = Math.round(load.amps / state.feeder.amps * 100);
   const eligible = state.inventory
@@ -439,7 +588,7 @@ function renderInventoryNeeds() {
       <span class="text-[11px] text-slate-400 font-mono">→ ${slots} breaker spaces (${minPanelFor(needs, state.mwbc)}-space panel) • ${minSets > 12 ? `${minSets} sets: too many for one pull` : `${minSets} conductor set${minSets === 1 ? '' : 's'} as branch pulls`}</span>
     </div>
     <p class="text-[11px] text-slate-400">
-      One circuit per dedicated load${pooled.length ? `; ${pooled.join(' and ')} loads share one circuit${pooled.length > 1 ? ' per voltage' : ''} (add more if they run at the same time)` : ''}.
+      One circuit per dedicated load${state.inventory.some(i => i.pairedWith) ? ' or paired set' : ''}${pooled.length ? `; ${pooled.join(' and ')} loads share one circuit${hasGroups ? ` per group${pooled.length > 1 ? ' and voltage' : ''}` : pooled.length > 1 ? ' per voltage' : ''} (add more if they run at the same time)` : ''}.
       ${differs ? `${other === 'later' ? 'Later' : 'Now'} it would be ${describeMix(otherNeeds)}.` : `Same ${other} as ${horizon}.`}
     </p>
     <div class="flex flex-wrap items-center gap-2">
@@ -451,6 +600,8 @@ function renderInventoryNeeds() {
       <button type="button" onclick="autoAssignLoads()" ${unassigned ? '' : 'disabled'}
         class="${NEEDS_BTN} bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed">
         ${unassigned ? `Assign ${unassigned} unassigned load${unassigned === 1 ? '' : 's'}` : partial ? 'All counted loads assigned' : 'All loads assigned'}</button>
+      ${mixedCount ? `<button type="button" onclick="splitCircuitsByGroup()" class="${NEEDS_BTN} bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40">
+        Split ${mixedCount} circuit${mixedCount === 1 ? '' : 's'} shared between groups</button>` : ''}
     </div>`;
 
   // Hints beside the circuit counters in step 2
@@ -482,30 +633,60 @@ function typeOptions(selected, includeSame) {
   return opts.join('');
 }
 
+// Circuits to choose from. Once loads have groups, the list is split into the
+// load's own group, unused circuits, then the other groups; otherwise by voltage.
 function assignmentOptions(item, index) {
   const current = item.assign ? `${item.assign.type}:${item.assign.n}` : '';
-  let html = `<option value="" ${current ? '' : 'selected'}>Unassigned</option>`;
+  const byGroup = inventoryGroups().some(Boolean);
+  const own = `${groupLabel(circuitGroup(item))} circuits`;
+  const sections = new Map(byGroup ? [[own, []], ['Unused circuits', []]] : []);
+  const mixed = [];
 
   for (const type of CIRCUIT_TYPE_ORDER) {
-    const count = state.circuits[type];
-    const isOrphan = item.assign && item.assign.type === type && item.assign.n > count;
-    if (count === 0 && !isOrphan) continue;
-
-    html += `<optgroup label="${CIRCUIT_TYPES[type].long} circuits">`;
-    for (let n = 1; n <= count; n++) {
+    for (let n = 1; n <= state.circuits[type]; n++) {
       const value = `${type}:${n}`;
-      const occupants = itemsOnCircuit(type, n)
-        .filter(o => o.index !== index)
-        .map(o => itemDisplayName(o.item, o.index));
-      const suffix = occupants.length ? ` — ${occupants.join(', ')}` : '';
-      html += `<option value="${value}" ${value === current ? 'selected' : ''}>${escapeHtml(circuitLabel(type, n) + suffix)}</option>`;
+      const others = itemsOnCircuit(type, n).filter(o => o.index !== index);
+      const names = others.map(o => itemDisplayName(o.item, o.index)).join(', ');
+      const groups = [...new Set(others.map(o => circuitGroup(o.item)))];
+      const option = `<option value="${value}" ${value === current ? 'selected' : ''}>${escapeHtml(circuitLabel(type, n) + (names ? ` — ${names}` : ''))}</option>`;
+      if (byGroup && groups.length > 1) {
+        mixed.push(option);
+        continue;
+      }
+      const section = !byGroup ? `${CIRCUIT_TYPES[type].long} circuits`
+        : groups.length ? `${groupLabel(groups[0])} circuits`
+        : value === current ? own : 'Unused circuits';
+      if (!sections.has(section)) sections.set(section, []);
+      sections.get(section).push(option);
     }
-    if (isOrphan) {
-      html += `<option value="${current}" selected>${escapeHtml(circuitLabel(type, item.assign.n))} (removed)</option>`;
-    }
-    html += '</optgroup>';
   }
+  if (mixed.length) sections.set('Shared between groups', mixed);
+
+  let html = `<option value="" ${current ? '' : 'selected'}>Unassigned</option>`;
+  if (item.assign && item.assign.n > state.circuits[item.assign.type]) {
+    html += `<option value="${current}" selected>${escapeHtml(circuitLabel(item.assign.type, item.assign.n))} (removed)</option>`;
+  }
+  for (const [label, options] of sections) {
+    if (options.length) html += `<optgroup label="${escapeHtml(label)}">${options.join('')}</optgroup>`;
+  }
+  const newTypes = [...new Set([item.now, item.future || item.now])];
+  html += `<optgroup label="Add a circuit">${newTypes.map((type, i) =>
+    `<option value="new:${type}">+ New ${CIRCUIT_TYPES[type].short} circuit${i ? ' (for later)' : ''}</option>`).join('')}</optgroup>`;
   return html;
+}
+
+// Dedicated, shareable, or paired with another load of the same group and voltage
+function circuitUseOptions(item) {
+  const leads = state.inventory
+    .map((lead, index) => ({ lead, index }))
+    .filter(({ lead }) => lead !== item && !lead.pairedWith &&
+      (lead === item.pairedWith || (lead.group === item.group && lead.now === item.now)));
+  const paired = item.pairedWith !== null;
+  return `
+    <option value="1" ${!paired && item.dedicated ? 'selected' : ''}>Dedicated</option>
+    <option value="0" ${!paired && !item.dedicated ? 'selected' : ''}>Shareable</option>` +
+    (leads.length ? `<optgroup label="Same circuit as">${leads.map(({ lead, index }) =>
+      `<option value="with:${index}" ${lead === item.pairedWith ? 'selected' : ''}>With ${escapeHtml(itemDisplayName(lead, index))}</option>`).join('')}</optgroup>` : '');
 }
 
 const INV_SELECT_CLASS = 'w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1.5 text-slate-200 font-mono text-[11px]';
@@ -597,9 +778,8 @@ function drawInventory() {
           </select>
         </td>
         <td class="py-2 px-1 min-w-[6.5rem]">
-          <select aria-label="Dedicated or shareable circuit" data-inv="${i}:dedicated" onchange="updateInventoryItem(${i}, 'dedicated', this.value)" class="${INV_SELECT_CLASS}">
-            <option value="1" ${item.dedicated ? 'selected' : ''}>Dedicated</option>
-            <option value="0" ${item.dedicated ? '' : 'selected'}>Shareable</option>
+          <select aria-label="Dedicated, shareable or paired circuit" ${item.pairedWith ? `title="Same circuit as ${escapeHtml(itemDisplayName(item.pairedWith, items.indexOf(item.pairedWith)))}"` : ''} data-inv="${i}:dedicated" onchange="updateInventoryItem(${i}, 'dedicated', this.value)" class="${INV_SELECT_CLASS}">
+            ${circuitUseOptions(item)}
           </select>
         </td>
         <td class="py-2 px-1 min-w-[7.5rem]">
@@ -637,7 +817,7 @@ const INVENTORY_SORTS = {
   breaker:   { label: 'breaker size', value: i => i.breaker },
   future:    { label: 'voltage later', value: i => i.future ? VOLTAGE_ORDER.indexOf(i.future) : null },
   required:  { label: 'need',         value: i => i.required ? 0 : 1 },
-  dedicated: { label: 'circuit use',  value: i => i.dedicated ? 0 : 1 },
+  dedicated: { label: 'circuit use',  value: i => i.pairedWith ? 1 : i.dedicated ? 0 : 2 },
   assign:    { label: 'assigned circuit', value: i => i.assign ? CIRCUIT_TYPE_ORDER.indexOf(i.assign.type) * 1000 + i.assign.n : null },
   status:    { label: 'status',       value: (i, n) => STATUS_ORDER.indexOf(evaluateInventoryItem(i, n).level) }
 };
@@ -703,6 +883,7 @@ function addInventoryItem() {
 }
 
 function removeInventoryItem(index) {
+  releaseSet(state.inventory[index]);
   state.inventory.splice(index, 1);
   updateAll();
 }
@@ -740,19 +921,32 @@ function updateInventoryItem(index, field, value) {
   else if (field === 'breaker') item.breaker = parseBreaker(Number(value));
   else if (field === 'future') item.future = value || null;
   else if (field === 'required') item.required = value === '1';
-  else if (field === 'dedicated') item.dedicated = value === '1';
+  else if (field === 'dedicated') {
+    if (value.startsWith('with:')) {
+      pairLoad(item, state.inventory[Number(value.slice(5))]);
+    } else {
+      item.pairedWith = null;
+      item.dedicated = value === '1';
+    }
+  }
   else if (field === 'assign') {
     const [type, n] = value.split(':');
+    if (type === 'new') {
+      assignToNewCircuit(item, n);
+      return;
+    }
     item.assign = value && CIRCUIT_TYPES[type] ? { type, n: parseInt(n, 10) } : null;
+    moveSetWith(item);
   }
   updateAll();
 }
 
 // ---- Compact encoding for share links -------------------------------------
 // Each item becomes [name, now, future, flags, assignment, group, amps,
-// breaker] with one-letter type codes (the last three left off when unused;
-// amps is 0 if only the breaker is set), then the list is JSON + base64url
-// encoded into the `inv` param.
+// breaker, paired] with one-letter type codes. paired is the row number of the
+// load it's paired with. The last four are left off when unused, or 0 ('' for
+// the group) if a later one is set. The list is then JSON + base64url encoded
+// into the `inv` param.
 
 const TYPE_TO_CODE = { c120: '1', c208_1p: '2', c208_3p: '3' };
 const CODE_TO_TYPE = { '1': 'c120', '2': 'c208_1p', '3': 'c208_3p' };
@@ -778,9 +972,10 @@ function encodeInventory(items) {
     item.future ? TYPE_TO_CODE[item.future] : '',
     (item.required ? 1 : 0) | (item.dedicated ? 2 : 0),
     item.assign ? `${TYPE_TO_CODE[item.assign.type]}${item.assign.n}` : '',
-    ...(item.group || item.amps || item.breaker ? [item.group] : []),
-    ...(item.amps || item.breaker ? [item.amps || 0] : []),
-    ...(item.breaker ? [item.breaker] : [])
+    ...(item.group || item.amps || item.breaker || item.pairedWith ? [item.group] : []),
+    ...(item.amps || item.breaker || item.pairedWith ? [item.amps || 0] : []),
+    ...(item.breaker || item.pairedWith ? [item.breaker || 0] : []),
+    ...(item.pairedWith ? [items.indexOf(item.pairedWith)] : [])
   ]);
   return base64UrlEncode(JSON.stringify(rows));
 }
@@ -796,7 +991,8 @@ function decodeInventory(encoded) {
   if (!Array.isArray(rows)) return null;
 
   const items = [];
-  for (const row of rows.slice(0, INVENTORY_LIMITS.maxItems)) {
+  const byRow = new Map();
+  for (const [rowIndex, row] of rows.slice(0, INVENTORY_LIMITS.maxItems).entries()) {
     if (!Array.isArray(row)) continue;
     const [name, now, future, flags, assign, group, amps, breaker] = row;
     const nowType = CODE_TO_TYPE[now];
@@ -819,6 +1015,15 @@ function decodeInventory(encoded) {
       if (n >= 1 && n <= 42) item.assign = { type: CODE_TO_TYPE[match[1]], n };
     }
     items.push(item);
+    byRow.set(rowIndex, item);
+  }
+  for (const [rowIndex, item] of byRow) {
+    const lead = byRow.get(rows[rowIndex][8]);
+    if (lead && lead !== item) item.pairedWith = lead;
+  }
+  // A lead can't be paired itself; drop any such link
+  for (const item of items) {
+    if (item.pairedWith && item.pairedWith.pairedWith) item.pairedWith = null;
   }
   return items;
 }

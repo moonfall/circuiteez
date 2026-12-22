@@ -84,20 +84,28 @@ equipment. For each load you can set:
   (e.g. a 120V table saw you plan to swap for a 3-phase one)
 - **Need**: required or optional
 - **Circuit use**: dedicated (its own circuit) or shareable with other shareable loads
-- **Assigned to**: one of the circuits from the circuit mix, e.g. `120V #3`
+  in the same group, or **With** another load, for things that must be on the same circuit
+  (e.g. a 3D printer and its accessories)
+- **Assigned to**: one of the circuits from the circuit mix, e.g. `120V #3`, or **+ New
+  circuit** to add one to the mix
 
 Click a column heading to sort the list; click again to reverse it, and a third time to go
 back to the order before sorting. Blanks go last. Sorting is a one-time reorder, so rows stay
 put while you edit, and the new order is saved in the link. Ties keep their order: sort by
 Load, then Group, to list each group's loads by name.
 
+Paired loads act as one set: assigning or moving any of them moves them all. A new set gets
+a circuit of its own; set the lead load (the one the others are "With") to Shareable to let
+the set share with the rest of its group. You can pair loads of the same group and voltage.
+
 Above the table, **What these loads need** works out the circuits: one per dedicated
-load, plus one shared circuit per voltage for the shareable loads (add more if they'll
+load or paired set, plus one shared circuit per voltage and group for the shareable loads (add more if they'll
 run at the same time). Switch between **Now** and **Later** voltages, and choose whether
 optional loads count. It also shows the breaker spaces and the fewest conductor sets
 that carry that mix as branch pulls.
 
-Once a load has a group, a table lists each group's loads, circuits, kVA and amps. Tick the
+Once a load has a group, a table lists each group's loads, circuits, kVA and amps. Groups never share
+a circuit, and ungrouped loads count as their own group. Tick the
 groups to count, or click **Only** for a single one. Everything in the panel, including the
 buttons below, then uses just those groups, so you can check sets of tools that run together.
 
@@ -113,11 +121,15 @@ From the panel you can:
   adding conductor sets (or enlarging the subpanel) if the current limit can't carry it
 - **Find mixes with at least this**: fills in the explorer minimums and jumps to it
 - **Assign unassigned loads**: puts each unassigned load on a free circuit of the right
-  voltage (dedicated loads on an empty circuit, shareable loads with other shareable loads)
+  voltage (dedicated loads on an empty circuit, shareable loads with others in their group),
+  numbering each group's circuits together. Adds circuits to the mix if there aren't enough,
+  with more conductor sets or a larger subpanel if needed
+- **Split circuits shared between groups**: appears when a circuit has loads from more than
+  one group; keeps the group with the most loads there and moves the others
 
 The circuit counters show how they compare with what the loads need. You can still set
 the mix by hand, use an example mix, or assign loads yourself. The status column flags problems: a dedicated load sharing a
-circuit, a circuit with the wrong voltage, a circuit that no longer exists after you
+circuit, a circuit shared between groups, paired loads on different circuits, a circuit with the wrong voltage, a circuit that no longer exists after you
 lowered a count, or a required load that isn't assigned. With amps and breaker sizes
 entered, it also flags a load above its breaker, shared loads that together exceed the
 breaker or list different sizes, and breakers above the usual limit for the branch wire
